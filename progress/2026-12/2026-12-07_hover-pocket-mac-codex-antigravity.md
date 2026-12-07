@@ -44,9 +44,10 @@
 - [macOS 0.2.20（789）](https://github.com/shotaro311/hover-pocket/releases/tag/v0.2.20-789) を公開。タグは `f49f37a`。版付きReleaseの4ファイルと `macos-latest` の更新フィードを789へ更新した。公開ZIPは35,210,925バイト、sha256:71cd7d717fdf2c01367a934cd72be3e0d1cedcda6bbafdec7b7c9c3a0e678aeb。
 - 公開後の `verify_release_readback.py --windows-signing-gate beta` は99項目合格（macOSは789のZIPを取り直してハッシュとSparkleのEd25519署名を照合、Windowsは `win-v0.2.24` の全配布物が一致）。`verify_published_macos.sh` は、深い署名検証、stapleの検証、Gatekeeper、フィードと手動用ZIPのバイト一致、Team IDに合格（1回目は通信のタイムアウトで、やり直して合格）。
 - このMacの更新前の退避: `~/Library/Application Support/HoverPocketReleaseBackups/2026-12-07-build-789.Y1HBsN/`（利用者データ、設定、インストール済み0.2.19、素材DBのバックアップと整合性ok、222MB）。
-- このMacのアプリの入れ替えは、Claudeの操作が許可されなかったため行っていない。本番は0.2.19（781）のまま。アプリの更新（Sparkle）で0.2.20へ上げる。
+- このMacの更新（ユーザーの承認「入れ替えて」）: 手元の公証済みZIPのSHA-256がGitHubの公開物と一致することを確かめ、展開したアプリの署名とGatekeeper（Notarized Developer ID）に合格。0.2.19（PID 13078）を通常の方法で終了し、旧アプリをゴミ箱へ移して0.2.20を置いた。PID 58070で起動、インストール先は展開物と全ファイル一致、署名の検証に合格。
+- データ: 素材DBは整合性okで全テーブルの件数が更新前と一致。付箋・タイマー・クリップボード・チャット・自作ツールのファイル数は一致。設定53項目のうち変わったのはSparkleの `SULastCheckTime` だけ。
 
 ## 残り
 
-- このMacを0.2.20へ更新し、本番アプリでCodexとAntigravityの実データの表示を確かめる。
+- 本番アプリの設定「AI」とパネルで、CodexとAntigravityの実データが表示されることの目での確認（Claudeは画面を操作できず未確認）。
 - codex-peer側: `docs/gemini-usage.md` にmacOSの手順（`spawn-helper` の実行権限）とMacでの受入結果を足すこと。インストーラーがこの3ファイルを配らないこと。別プロジェクトなので手を付けていない。
