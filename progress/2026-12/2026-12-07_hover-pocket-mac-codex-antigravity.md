@@ -1,4 +1,4 @@
-# 2026-12-07 macOS: Codexの読み取り失敗の修正とAntigravity欄の追加（未コミット・未配信）
+# 2026-12-07 macOS: Codexの読み取り失敗の修正とAntigravity欄の追加（macOS 0.2.20として配信）
 
 ## 目的
 
@@ -38,8 +38,15 @@
 - 2回目: 8件中6件が解消、2件が一部。新しい重大・要修正はなし。一部のうち「`sample` キーのない応答でPOSTする」はClaudeが直して検証に足した。「値のない記録の見出しが『HH:mm の値』になる」は、Windows版と同じ仕様なので変えていない。
 - 2回目のあとのClaudeの修正（パーサー1か所、検証1件、検証のポートの作り方）はNeonの確認を受けていない。
 
+## macOS 0.2.20（789）の配信（ユーザーの承認「配信まで進める」）
+
+- `f49f37a` をmainへpushしてから、`APP_VERSION=0.2.20 APP_BUILD=789 NOTARYTOOL_PROFILE=hover-pocket ./script/publish_github_release.sh` を実行した（終了コード0）。Developer ID署名、Apple公証 `bcbc7e0d-2fe6-4160-8421-fb5335f4c0c2` は `Accepted`、staple、Gatekeeperに合格。
+- [macOS 0.2.20（789）](https://github.com/shotaro311/hover-pocket/releases/tag/v0.2.20-789) を公開。タグは `f49f37a`。版付きReleaseの4ファイルと `macos-latest` の更新フィードを789へ更新した。公開ZIPは35,210,925バイト、sha256:71cd7d717fdf2c01367a934cd72be3e0d1cedcda6bbafdec7b7c9c3a0e678aeb。
+- 公開後の `verify_release_readback.py --windows-signing-gate beta` は99項目合格（macOSは789のZIPを取り直してハッシュとSparkleのEd25519署名を照合、Windowsは `win-v0.2.24` の全配布物が一致）。`verify_published_macos.sh` は、深い署名検証、stapleの検証、Gatekeeper、フィードと手動用ZIPのバイト一致、Team IDに合格（1回目は通信のタイムアウトで、やり直して合格）。
+- このMacの更新前の退避: `~/Library/Application Support/HoverPocketReleaseBackups/2026-12-07-build-789.Y1HBsN/`（利用者データ、設定、インストール済み0.2.19、素材DBのバックアップと整合性ok、222MB）。
+- このMacのアプリの入れ替えは、Claudeの操作が許可されなかったため行っていない。本番は0.2.19（781）のまま。アプリの更新（Sparkle）で0.2.20へ上げる。
+
 ## 残り
 
-- 未コミット、未配信。本番の `/Applications/HoverPocket.app` は0.2.19のままで、症状は配信するまで直らない。
-- 本番アプリでの実データの表示（CodexとAntigravity）は配信後に確かめる。
+- このMacを0.2.20へ更新し、本番アプリでCodexとAntigravityの実データの表示を確かめる。
 - codex-peer側: `docs/gemini-usage.md` にmacOSの手順（`spawn-helper` の実行権限）とMacでの受入結果を足すこと。インストーラーがこの3ファイルを配らないこと。別プロジェクトなので手を付けていない。

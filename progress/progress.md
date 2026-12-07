@@ -2,14 +2,14 @@
 project_slug: hover-menu-preview
 updated: 2026-12-07
 updated_by: claude
-status: production-macos-0.2.19; production-windows-0.2.24
+status: published-macos-0.2.20 (this Mac still 0.2.19); production-windows-0.2.24
 ---
 
-## 2026-12-07 macOS: Codexの読み取り失敗の修正とAntigravity欄の追加（未コミット・未配信）
+## 2026-12-07 macOS: Codexの読み取り失敗の修正とAntigravity欄の追加（macOS 0.2.20として配信）
 
 - 本番0.2.19でCodexが「読み取りエラー」になる原因は、ChatGPTアプリの更新で同梱のCodexが `Contents/Resources/codex-cli/bin/codex` へ移ったこと。次の候補のHomebrew版はnodeのスクリプトで、Finder起動のPATHでは起動できなかった。新しいパスを先頭に足し、PATHを補った。設定のCodexの行は、サインイン済みなのに「ChatGPTでログイン」を出して必ず失敗していたのを「再確認」と案内に直した。
 - macOS版にも7つ目の欄「Antigravity」を足した（Windows版と同じ契約でGemini Peerから読む）。このMacのGemini Peerは使用量を返せない古い版だったので、ユーザーの承認で新しい版へ更新した。node-ptyの補助ファイルに実行権限が要り、付けたあと実際の値が読めた。
-- 実装はCodex（Astra / high）、レビューはGemini 4 Neon（xhigh）を2回。2回目で新しい重大・要修正はなく、一部とされた1件をClaudeが直した（その修正はNeonの確認を受けていない）。警告0、`--verify-ai-usage` 304項目、音声とPocketの契約、修正後のビルドでのCodex app-serverへの実接続が合格。本番アプリは未更新。[作業記録](2026-12/2026-12-07_hover-pocket-mac-codex-antigravity.md)。
+- 実装はCodex（Astra / high）、レビューはGemini 4 Neon（xhigh）を2回。2回目で新しい重大・要修正はなく、一部とされた1件をClaudeが直した（その修正はNeonの確認を受けていない）。警告0、`--verify-ai-usage` 304項目、音声とPocketの契約、修正後のビルドでのCodex app-serverへの実接続が合格。[macOS 0.2.20（789）](https://github.com/shotaro311/hover-pocket/releases/tag/v0.2.20-789) を公開し、公証、読み戻し99項目、公開ZIPのGatekeeperに合格（Windowsは不変）。このMacのアプリの入れ替えは未実施で、本番は0.2.19のまま。[作業記録](2026-12/2026-12-07_hover-pocket-mac-codex-antigravity.md)。
 
 ## 2026-11-23 Windows 0.2.24 本番配信
 
