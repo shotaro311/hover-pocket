@@ -1385,6 +1385,7 @@ def main() -> None:
         "serverRequestAdmissionHandler",
         "maximumProtocolLineBytes",
         "maximumErrorBufferBytes",
+        '"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"',
         '"/Applications/ChatGPT.app/Contents/Resources/codex"',
         "static func candidates",
         "includePathLookupWhenFixedCandidatesExist",

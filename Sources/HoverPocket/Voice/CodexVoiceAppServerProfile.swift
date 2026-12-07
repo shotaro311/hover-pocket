@@ -70,23 +70,21 @@ struct CodexVoiceAppServerProfile: Equatable, Sendable {
             fileManager: fileManager
         )
 
-        let inheritedPath = ProcessInfo.processInfo.environment["PATH"]
-            .flatMap { $0.isEmpty ? nil : $0 }
-            ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         let home = runtimeEnvironment.externalIntegrationsEnabled
             ? fileManager.homeDirectoryForCurrentUser.standardizedFileURL.path
             : runtimeEnvironment.rootDirectory.standardizedFileURL.path
+        let path = executableSearchPath(ProcessInfo.processInfo.environment["PATH"], home: home)
         let environment = [
             "CODEX_HOME": codexHome.path,
             "HOME": home,
-            "PATH": inheritedPath,
+            "PATH": path,
             "TMPDIR": fileManager.temporaryDirectory.standardizedFileURL.path,
             "LANG": "C.UTF-8"
         ]
         var identityData = configuration
         identityData.append(Data(codexHome.path.utf8))
         identityData.append(Data(executableURL.standardizedFileURL.path.utf8))
-        identityData.append(Data(inheritedPath.utf8))
+        identityData.append(Data(path.utf8))
         identityData.append(Data(authStorage.rawValue.utf8))
         let identity = SHA256.hash(data: identityData)
             .map { String(format: "%02x", $0) }
@@ -97,6 +95,16 @@ struct CodexVoiceAppServerProfile: Equatable, Sendable {
             identity: identity,
             authStorage: authStorage
         )
+    }
+
+    static func executableSearchPath(_ inherited: String?, home: String) -> String {
+        let path = inherited.flatMap { $0.isEmpty ? nil : $0 }
+            ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        var entries = path.components(separatedBy: ":")
+        for directory in ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin"] where !entries.contains(directory) {
+            entries.append(directory)
+        }
+        return entries.joined(separator: ":")
     }
 
     var hasValidManagedCredentialFile: Bool {

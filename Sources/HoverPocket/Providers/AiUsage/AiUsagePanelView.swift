@@ -322,8 +322,12 @@ struct AiUsagePanelView: View {
         .modifier(AiUsageReorderItemStyle(item: item, reordering: reordering, radius: 8))
     }
 
+    @ViewBuilder
     private func serviceName(_ service: AiUsagePanelService) -> some View {
-        Text(service.id.title).fontWeight(.semibold).lineLimit(1)
+        let name = Text(service.id.title).fontWeight(.semibold).lineLimit(1)
+        if service.id == .antigravity, let model = service.snapshot.reading?.plan {
+            name.help(model)
+        } else { name }
     }
 
     @ViewBuilder

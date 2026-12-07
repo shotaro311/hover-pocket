@@ -10,7 +10,7 @@ enum AiUsageSection: CaseIterable, Hashable {
 
     var defaultOrder: [AiUsageService] {
         switch self {
-        case .limits: [.codex, .claude, .gemini, .muse]
+        case .limits: [.codex, .claude, .gemini, .muse, .antigravity]
         case .balances: [.codex, .claudeAPI, .colab]
         }
     }

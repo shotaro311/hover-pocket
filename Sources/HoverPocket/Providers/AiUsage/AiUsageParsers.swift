@@ -84,6 +84,44 @@ enum AiUsageParsers {
         return .init(kind: .codexCredits, value: .amount(amount))
     }
 
+    static func antigravity(_ data: Data, now: Date) -> AiUsageResult {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? Object else { return .failure(.changed) }
+        let attempt = root["lastAttempt"] as? Object
+        let failed = boolean(attempt?["ok"]) == false
+        // A reply without the key is not this Peer's contract; only an explicit null means "no reading yet".
+        guard let rawSample = root["sample"] else { return .failure(.changed) }
+        if rawSample is NSNull { return .failure(failed ? .peerFailed : .noSnapshot) }
+        guard let sample = root["sample"] as? Object,
+              sample["version"] == nil || number(sample["version"])?.doubleValue == 1,
+              let observed = try? date(sample["observedAt"]),
+              let quotas = sample["quotas"] as? [Any] else { return .failure(.changed) }
+        let model = sample["model"] as? Object
+        var reading = AiUsageReading(plan: clean(model?["name"] as? String) ?? clean(model?["id"] as? String),
+                                     observedAt: observed)
+        var matched = false
+        for (id, minutes) in [("gemini-5h", 300), ("gemini-weekly", 10_080)] {
+            let quota = quotas.lazy.compactMap { $0 as? Object }.first { $0["id"] as? String == id }
+            if quota != nil { matched = true }
+            do {
+                let used: Double?
+                if let raw = quota?["remainingFraction"], !(raw is NSNull) {
+                    guard let remaining = number(raw)?.doubleValue, (0...1).contains(remaining) else { return .failure(.changed) }
+                    used = try percent((1 - remaining) * 100)
+                } else { used = nil }
+                reading.windows.append(try .init(percent: used, resetsAt: date(quota?["resetAt"]), minutes: minutes))
+            } catch { return .failure(.changed) }
+        }
+        guard matched else { return .failure(.changed) }
+        let attemptedAt = try? date(attempt?["at"])
+        if failed && (attemptedAt ?? observed) >= observed { return .stale(reading, .peerFailed) }
+        let age = now.timeIntervalSince(observed)
+        if boolean(root["stale"]) == true || age > AiUsageAntigravityReader.freshFor || age < -120 {
+            return .stale(reading, .stale)
+        }
+        if reading.windows.allSatisfy({ $0.percent == nil }) { return .stale(reading, .noValues) }
+        return .success(reading)
+    }
+
     static func claudeOrganization(_ json: Any, console: Bool) throws -> (id: String, plan: String?) {
         guard let organizations = json as? [Any] else { throw AiUsageFailure.changed }
         let matches = organizations.compactMap { element -> (UUID, Object)? in
@@ -233,6 +271,11 @@ enum AiUsageParsers {
             plan: clean((sub["tier"] as? Object)?["name"] as? String),
             windows: [try AiUsageWindow(percent: percent(used), resetsAt: unixTime(number(usage["resetsAt"])?.doubleValue), minutes: 10_080)]
         )
+    }
+
+    private static func boolean(_ value: Any?) -> Bool? {
+        guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+        return value.boolValue
     }
 
     private static func number(_ value: Any?) -> NSNumber? {

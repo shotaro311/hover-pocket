@@ -29,7 +29,7 @@ struct AiUsageSettingsView: View {
         return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .top) {
                 Text(service == .codex && section == .balances ? copy.text("Codex クレジット", "Codex credits") : service.title).fontWeight(.semibold)
-                Text(heading(state: state, changing: changing))
+                Text(heading(service, state: state, changing: changing))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -44,6 +44,7 @@ struct AiUsageSettingsView: View {
                             usage.refresh([service])
                         } else {
                             settings.hiddenAiUsageServices.insert(service)
+                            if service == .antigravity { usage.cancelAntigravityRefresh() }
                         }
                     }
                 ))
@@ -109,14 +110,20 @@ struct AiUsageSettingsView: View {
         }
     }
 
-    private func heading(state: AiUsageSnapshot, changing: Bool) -> String {
+    private func heading(_ service: AiUsageService, state: AiUsageSnapshot, changing: Bool) -> String {
         if changing { return copy.accountChanging }
         if state.refreshing { return copy.checking }
         switch state.status {
         case .ready:
+            if service == .antigravity {
+                guard let date = state.fetchedAt else { return state.reading?.plan ?? copy.unchecked }
+                return [copy.updated(date), state.reading?.plan].compactMap { $0 }.joined(separator: " · ")
+            }
             let status = copy.text("サインイン済み", "Signed in")
             return state.reading?.plan.map { status + " · " + $0 } ?? status
         case .signedOut: return copy.text("サインインしていません", "Signed out")
+        case .failure where service == .antigravity && state.stale:
+            return [state.fetchedAt.map(copy.stale), state.reading?.plan].compactMap { $0 }.joined(separator: " · ")
         case .failure: return copy.text("読み取りエラー", "Could not read usage")
         case .idle: return copy.unchecked
         }
@@ -130,7 +137,7 @@ struct AiUsageSettingsView: View {
 
     @ViewBuilder
     private func codexActions(_ state: AiUsageSnapshot) -> some View {
-        switch codexAccount.state {
+        switch Self.codexAction(account: codexAccount.state, usage: state) {
         case .signingIn:
             Button(copy.text("キャンセル", "Cancel")) { codexAccount.cancelLogin() }
             Text(copy.text("ブラウザでChatGPTへログインしてください。", "Complete ChatGPT sign-in in your browser."))
@@ -141,17 +148,40 @@ struct AiUsageSettingsView: View {
             Button(copy.text("再試行", "Try again")) { codexAccount.startLogin() }
             Text(copy.text("ChatGPTログインを完了できませんでした。", "ChatGPT sign-in could not be completed."))
                 .font(.caption).foregroundStyle(.secondary)
-        case .signedOut(false, _):
+        case .externalLogin:
             Text(copy.text("CodexアプリでChatGPTにログインしてください。", "Sign in with ChatGPT in the Codex app."))
                 .font(.caption).foregroundStyle(.secondary)
-            Button(copy.text("再確認", "Check again")) {
-                codexAccount.refresh()
-                usage.refresh([.codex], force: true)
-            }
-        default:
-            if state.reading == nil {
-                Button(copy.text("ChatGPTでログイン", "Sign in with ChatGPT")) { codexAccount.startLogin() }
-            }
+            recheckButton(state)
+        case .recheck:
+            recheckButton(state)
+        case .login:
+            Button(copy.text("ChatGPTでログイン", "Sign in with ChatGPT")) { codexAccount.startLogin() }
+        case .none: EmptyView()
+        }
+    }
+
+    private func recheckButton(_ state: AiUsageSnapshot) -> some View {
+        Button(copy.text("再確認", "Check again")) {
+            codexAccount.refresh()
+            usage.refresh([.codex], force: true)
+        }
+        .disabled(!Self.canRecheck(account: codexAccount.state, usage: state))
+    }
+
+    static func canRecheck(account: CodexVoiceAccountLoginState, usage: AiUsageSnapshot) -> Bool {
+        account != .checking && !usage.refreshing
+    }
+
+    enum CodexAction { case signingIn, checking, failed, externalLogin, recheck, login, none }
+
+    static func codexAction(account: CodexVoiceAccountLoginState, usage: AiUsageSnapshot) -> CodexAction {
+        switch account {
+        case .signingIn: return .signingIn
+        case .checking: return .checking
+        case .failed("codex_managed_login_unavailable"), .signedOut(false, _): return .externalLogin
+        case .failed(let code): return code.hasPrefix("codex_login_") ? .failed : .recheck
+        case .signedIn, .idle: return usage.status == .ready ? .none : .recheck
+        case .signedOut(true, _): return .login
         }
     }
 
@@ -159,6 +189,8 @@ struct AiUsageSettingsView: View {
         switch service {
         case .codex: copy.text("チャット・音声と同じChatGPTログインを使います。", "Uses the ChatGPT sign-in shared with chat and voice.")
         case .claudeAPI: copy.text("Claude Consoleに個別にサインインします。", "Sign in to Claude Console separately.")
+        case .antigravity: copy.text("Antigravity CLI（agy）のGeminiモデルの5時間と1週間の枠です。Geminiアプリの枠とは別です。このMacで動くGemini Peerが読み取るので、HoverPocketでのサインインは要りません。読み直すときはGemini Peerがagyの /usage を一度開くため、agyにログインしている必要があります（モデルへの依頼はしないので、枠は使いません）。",
+                               "Five-hour and weekly limits of Gemini models in the Antigravity CLI (agy), separate from the Gemini app's. The Gemini Peer on this Mac reads them, so no sign-in is needed in HoverPocket. To re-read, the Gemini Peer opens agy's /usage once, so agy must be signed in (no model request, so no limit is used).")
         case .colab: copy.text("Geminiと同じGoogleアカウントを使います。複数ある場合は最初のアカウントを表示します。",
                                "Uses the Gemini Google sign-in. If there are several accounts, shows the first one.")
         default: nil

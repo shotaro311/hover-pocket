@@ -1,6 +1,8 @@
 import AppKit
 import Combine
+import Darwin
 import Network
+import os
 import SwiftUI
 import WebKit
 
@@ -9,6 +11,8 @@ enum AiUsageVerificationCommand {
     static func run(output: URL) async throws {
         let verify = Checks()
         try parsers(verify)
+        try await verifyCodex(verify)
+        try await antigravity(verify)
         try await service(verify)
         try await webKit(verify)
         try await robotsResponses(verify)
@@ -40,7 +44,7 @@ enum AiUsageVerificationCommand {
                 }
                 let status: String = switch result {
                 case .signedOut: "signedOut"
-                case .failure(let reason): String(describing: reason)
+                case .failure(let reason), .stale(_, let reason): String(describing: reason)
                 case .success: "unexpectedSignedIn"
                 }
                 print("AI Usage anonymous: service=\(service.rawValue) attempt=\(attempt) result=\(status) \(evidence.joined(separator: " "))")
@@ -74,10 +78,64 @@ enum AiUsageVerificationCommand {
         }
     }
 
+    private static func verifyCodex(_ t: Checks) async throws {
+        let action = AiUsageSettingsView.codexAction
+        let failed = AiUsageSnapshot(status: .failure(.unavailable))
+        for reading: AiUsageReading? in [nil, AiUsageReading()] {
+            let ready = AiUsageSnapshot(status: .ready, reading: reading)
+            let failure = AiUsageSnapshot(status: failed.status, reading: reading)
+            let idle = AiUsageSnapshot(status: .idle, reading: reading)
+            try t.check(action(.idle, ready) == .none && action(.idle, failure) == .recheck &&
+                        action(.idle, idle) == .recheck, "Unchecked account never offers managed login")
+            try t.check(action(.signedOut(managedLoginAvailable: true, reasonCode: ""), failure) == .login,
+                        "Confirmed signed-out account offers managed login regardless of saved reading")
+        }
+        try t.check(action(.signedIn, failed) == .recheck && action(.signedIn, .init(status: .ready)) == .none,
+                    "Signed-in Codex rechecks failed usage without starting login")
+        try t.check(action(.failed("codex_managed_login_unavailable"), failed) == .externalLogin &&
+                    action(.signedOut(managedLoginAvailable: false, reasonCode: ""), failed) == .externalLogin,
+                    "External credentials use Codex app guidance")
+        try t.check(action(.failed("codex_login_timed_out"), failed) == .failed &&
+                    action(.failed("codex_not_found"), failed) == .recheck &&
+                    action(.failed("codex_voice_profile_invalid"), failed) == .recheck,
+                    "Only a login failure offers a login retry")
+        try t.check(action(.signingIn, failed) == .signingIn && action(.checking, failed) == .checking,
+                    "Active login and account check keep their own actions")
+        let canRecheck = AiUsageSettingsView.canRecheck
+        var refreshing = failed
+        refreshing.refreshing = true
+        try t.check(canRecheck(.idle, failed) && !canRecheck(.idle, refreshing) &&
+                    !canRecheck(.checking, failed) && !canRecheck(.checking, refreshing),
+                    "Recheck is disabled while either read is running")
+
+        // Pass executable validation, then fail process launch because the interpreter cannot exist.
+        let files = FileManager.default
+        let executable = files.temporaryDirectory.appendingPathComponent("usage-codex-" + UUID().uuidString)
+        try Data("#!/dev/null/interpreter\n".utf8).write(to: executable, options: .withoutOverwriting)
+        defer { try? files.removeItem(at: executable) }
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+        let result = await AiUsageCodexReader.read(options: .init(executableURL: executable, processEnvironment: [:]))
+        try t.check(result == .failure(.codexLaunchFailed), "Codex start failure reaches the usage reader")
+    }
+
     private static func parsers(_ t: Checks) throws {
         func codexJSON(_ text: String) throws -> CodexJSONValue {
             try JSONDecoder().decode(CodexJSONValue.self, from: Data(text.utf8))
         }
+        let paths = CodexExecutableResolver.fixedPaths
+        try t.check(Array(paths.prefix(2)) == ["/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+                                               "/Applications/ChatGPT.app/Contents/Resources/codex"], "Current then legacy bundled Codex")
+        let finder = "/usr/bin:/bin:/usr/sbin:/sbin"
+        let path = CodexVoiceAppServerProfile.executableSearchPath(finder, home: "/fixture")
+        try t.check(path == finder + ":/opt/homebrew/bin:/usr/local/bin:/fixture/.local/bin" &&
+                    CodexVoiceAppServerProfile.executableSearchPath(path, home: "/fixture") == path,
+                    "Finder PATH gains CLI directories once and keeps its priority")
+        let bucket = #"{"primary":{"usedPercent":24,"windowDurationMins":300,"resetsAt":1796000000},"secondary":null,"credits":{"hasCredits":true,"unlimited":false,"balance":"3.25"}}"#
+        let liveShape = try AiUsageParsers.codex(codexJSON("""
+            {"rateLimits":\(bucket),"rateLimitsByLimitId":{"codex":\(bucket)}}
+            """))
+        try t.check(liveShape.windows == [.init(percent: 24, resetsAt: Date(timeIntervalSince1970: 1_796_000_000), minutes: 300)] &&
+                    liveShape.balances.first?.value == .amount(3.25), "Codex null secondary keeps primary and string credits")
         let account = try codexJSON(#"{"account":{"type":"chatgpt","planType":"prolite"}}"#)
         try t.check(try AiUsageParsers.codexAccount(account)?["type"] == .string("chatgpt"), "Codex explicit account object")
         try t.check(try AiUsageParsers.codexAccount(codexJSON(#"{"account":null}"#)) == nil, "Codex null account is signed out")
@@ -231,6 +289,239 @@ enum AiUsageVerificationCommand {
         try t.check(web(200, "{}") == nil && web(503, "{}") == .failure(.unavailable), "Complete 200 proceeds and 503 fails")
     }
 
+    private final class FixturePeer: URLProtocol, @unchecked Sendable {
+        enum Reply: Sendable {
+            case body(Int, Data), failure(URLError.Code), refused, streamError(domain: Int), hang
+        }
+        struct State {
+            var replies: [Reply] = []
+            var requests: [URLRequest] = []
+        }
+        static let state = OSAllocatedUnfairLock(initialState: State())
+        static func prepare(_ replies: [Reply]) { state.withLock { $0 = State(replies: replies) } }
+        static var requests: [URLRequest] { state.withLock { $0.requests } }
+
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func startLoading() {
+            let reply: Reply = Self.state.withLock { state in
+                state.requests.append(request)
+                return state.replies.isEmpty ? .failure(.badServerResponse) : state.replies.removeFirst()
+            }
+            switch reply {
+            case .body(let status, let data):
+                let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                               headerFields: ["Content-Type": "application/json"])!
+                client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            case .failure(let code): client?.urlProtocol(self, didFailWithError: URLError(code))
+            case .refused:
+                let cause = NSError(domain: NSPOSIXErrorDomain, code: Int(ECONNREFUSED))
+                client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost, userInfo: [NSUnderlyingErrorKey: cause]))
+            case .streamError(let domain):
+                let info = ["_kCFStreamErrorDomainKey": domain, "_kCFStreamErrorCodeKey": Int(ECONNREFUSED)]
+                client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost, userInfo: info))
+            case .hang: break
+            }
+        }
+        override func stopLoading() {}
+    }
+
+    private static func antigravity(_ t: Checks) async throws {
+        let observed = Date(timeIntervalSince1970: 1_798_761_600)
+        let stamp = ISO8601DateFormatter().string(from: observed)
+        let json = """
+            {"sample":{"version":1,"observedAt":"\(stamp)","model":{"name":"Fixture","id":"fixture-id"},"quotas":[
+            {"id":"gemini-5h","remainingFraction":0.25,"resetAt":"\(stamp)"},
+            {"id":"gemini-weekly","remainingFraction":null},{"id":"3p-5h","remainingFraction":0}]},"stale":false}
+            """
+        func parse(_ body: String, age: TimeInterval = 0) -> AiUsageResult {
+            AiUsageParsers.antigravity(Data(body.utf8), now: observed + age)
+        }
+        let fresh = parse(json)
+        guard case .success(let reading) = fresh else { throw LibraryError.message("AI Usage: missing Peer reading") }
+        try t.check(reading.plan == "Fixture" && reading.observedAt == observed &&
+                    reading.windows == [.init(percent: 75, resetsAt: observed, minutes: 300), .init(percent: nil, minutes: 10_080)],
+                    "Antigravity keeps capture, model, Gemini-only windows, reset, and unreadable quota")
+        let missing = json.replacingOccurrences(of: "gemini-weekly", with: "unknown").replacingOccurrences(of: #""name":"Fixture","#, with: "")
+        guard case .success(let partial) = parse(missing) else { throw LibraryError.message("AI Usage: missing partial reading") }
+        try t.check(partial.plan == "fixture-id" && partial.windows == reading.windows, "Missing weekly quota and fallback model ID")
+        let flagged = json.replacingOccurrences(of: #""stale":false"#, with: #""stale":true"#)
+        try t.check(parse(json, age: 300) == fresh && parse(json, age: 300.001) == .stale(reading, .stale) &&
+                    parse(flagged) == .stale(reading, .stale) && parse(json, age: -121) == .stale(reading, .stale),
+                    "Antigravity expires by capture time or peer flag")
+        try t.check(parse(json.replacingOccurrences(of: #""stale":false"#, with: #""stale":1"#)) == fresh,
+                    "Numeric stale flag is not a JSON boolean")
+        let attempt = json.replacingOccurrences(of: #""stale":false"#, with: #""lastAttempt":{"ok":false}"#)
+        try t.check(parse(attempt) == .stale(reading, .peerFailed) &&
+                    parse(attempt.replacingOccurrences(of: #""ok":false"#, with: #""ok":false,"at":"2020-01-01T00:00:00Z""#)) == fresh,
+                    "Only failure since capture marks it stale")
+        try t.check(parse(#"{"sample":null}"#) == .failure(.noSnapshot) &&
+                    parse(#"{"sample":null,"lastAttempt":{"ok":false}}"#) == .failure(.peerFailed), "Missing sample preserves reason")
+        let noValues = parse(json.replacingOccurrences(of: "0.25", with: "null"))
+        guard case .stale(let unknown, .noValues) = noValues else { throw LibraryError.message("AI Usage: missing no-values status") }
+        try t.check(unknown.windows.map(\.percent) == [nil, nil], "Two unknown windows never become zero or updated")
+        for bad in ["-0.1", "1.5", "true", #""0.25""#] {
+            try t.check(parse(json.replacingOccurrences(of: "0.25", with: bad)) == .failure(.changed), "Invalid fraction rejected: " + bad)
+        }
+        try t.check(parse(json.replacingOccurrences(of: #""version":1"#, with: #""version":2"#)) == .failure(.changed) &&
+                    parse("<html/>") == .failure(.changed), "Peer version and response format are checked")
+
+        let reader = AiUsageAntigravityReader(protocolClass: FixturePeer.self, now: { observed })
+        let ok = FixturePeer.Reply.body(200, Data(json.utf8))
+        let old = FixturePeer.Reply.body(200, Data(flagged.utf8))
+        func verify(_ replies: [FixturePeer.Reply], force: Bool = false, expected: AiUsageResult,
+                    methods: [String], label: String) async throws {
+            FixturePeer.prepare(replies)
+            let result = try await reader.read(force: force)
+            let requests = FixturePeer.requests
+            try t.check(result == expected && requests.compactMap(\.httpMethod) == methods, label)
+            for request in requests {
+                let post = request.httpMethod == "POST"
+                let origin = "http://127.0.0.1:17848"
+                try t.check(request.url?.absoluteString == origin + "/history/api/usage" + (post ? "/refresh" : "") &&
+                            request.value(forHTTPHeaderField: "Host") == "127.0.0.1:17848" &&
+                            request.value(forHTTPHeaderField: "Origin") == (post ? origin : nil) &&
+                            request.httpBody?.isEmpty != false && request.timeoutInterval == (post ? 40 : 5),
+                            "Peer request matches method, URL, Host, Origin, empty body and deadline")
+            }
+        }
+        try await verify([ok], expected: fresh, methods: ["GET"], label: "Fresh saved reading avoids POST")
+        try await verify([old, ok], expected: fresh, methods: ["GET", "POST"], label: "Stale reading requests renewal")
+        for body in [#"{"sample":null}"#, #"{"sample":null,"lastAttempt":{"ok":false}}"#, attempt,
+                     json.replacingOccurrences(of: "0.25", with: "null")] {
+            try await verify([.body(200, Data(body.utf8)), ok], expected: fresh, methods: ["GET", "POST"],
+                             label: "Missing, failed and valueless observations still request renewal")
+        }
+        try await verify([ok, ok], force: true, expected: fresh, methods: ["GET", "POST"], label: "Force renews a fresh reading")
+        try await verify([old, .body(404, Data())], expected: .stale(reading, .changed), methods: ["GET", "POST"],
+                         label: "Failed renewal keeps saved reading and reason")
+        try await verify([ok, .failure(.networkConnectionLost)], force: true, expected: .stale(reading, .network),
+                         methods: ["GET", "POST"], label: "Interrupted forced renewal keeps the observation")
+        for status in [403, 404, 405, 500] {
+            try await verify([.body(status, Data())], force: true, expected: .failure(status == 500 ? .unavailable : .changed),
+                             methods: ["GET"], label: "Non-200 Peer is never asked to refresh")
+        }
+        try await verify([.refused], force: true, expected: .failure(.peerMissing), methods: ["GET"], label: "Refused connection identifies stopped Peer")
+        for (domain, reason) in [(1, AiUsageFailure.peerMissing), (3, .network)] {
+            try await verify([.streamError(domain: domain)], force: true, expected: .failure(reason), methods: ["GET"],
+                             label: "Stream connection refusal requires the POSIX domain")
+        }
+        try await verifyClosedPeerPort(t)
+        for (code, reason) in [(URLError.Code.cannotConnectToHost, AiUsageFailure.network),
+                               (.networkConnectionLost, .network), (.timedOut, .timeout)] {
+            try await verify([.failure(code)], force: true, expected: .failure(reason), methods: ["GET"], label: "Peer failure: " + String(describing: reason))
+        }
+        let limit = AiUsageAntigravityReader.bodyLimit
+        var padded = Data(json.utf8)
+        padded.append(Data(repeating: 32, count: limit - padded.count))
+        try await verify([.body(200, padded)], expected: fresh, methods: ["GET"], label: "Valid JSON at 256 KiB is accepted")
+        padded.append(32)
+        let oversized = FixturePeer.Reply.body(200, padded)
+        let wrongVersion = json.replacingOccurrences(of: #""version":1"#, with: #""version":2"#)
+        for reply in [oversized, .body(200, Data("not JSON".utf8)), .body(200, Data(wrongVersion.utf8)), .body(200, Data("{}".utf8))] {
+            try await verify([reply], force: true, expected: .failure(.changed), methods: ["GET"],
+                             label: "Oversized or incompatible GET prevents even forced renewal")
+        }
+        try await verify([ok, oversized], force: true, expected: .stale(reading, .changed), methods: ["GET", "POST"],
+                         label: "Oversized streamed response preserves saved values")
+        FixturePeer.prepare([.hang])
+        let silent = Task { try await reader.read(force: true) }
+        let watchdog = Task {
+            try await Task.sleep(for: .seconds(8))
+            silent.cancel()
+        }
+        defer { watchdog.cancel() }
+        let timedOut = try await silent.value
+        try t.check(timedOut == .failure(.timeout) && FixturePeer.requests.count == 1,
+                    "A Peer that never sends headers hits the read deadline without a POST")
+
+        FixturePeer.prepare([.hang])
+        let pending = Task { try await reader.read(force: true) }
+        try await until { !FixturePeer.requests.isEmpty }
+        pending.cancel()
+        do {
+            _ = try await pending.value
+            try t.check(false, "Cancellation must interrupt a silent Peer")
+        } catch is CancellationError {
+            try t.check(FixturePeer.requests.count == 1, "Cancellation interrupts a silent Peer without POST")
+        }
+
+        let deadline = observed + AiUsageAntigravityReader.freshFor
+        var expirationClock = deadline - 0.05
+        var clockReads = 0
+        let expiring = AiUsageStore(reader: { _, _ in fresh }, now: {
+            clockReads += 1
+            return expirationClock
+        })
+        expiring.refresh([.antigravity])
+        try await waitForReadings(expiring)
+        var redraws = 0
+        let subscription = expiring.objectWillChange.sink { redraws += 1 }
+        defer { subscription.cancel() }
+        let initialReads = clockReads
+        try await until { clockReads >= initialReads + 2 }
+        try t.check(redraws == 0, "Expiry timer waits again when the wall clock has not advanced")
+        expirationClock = deadline
+        let readsAtBoundary = clockReads
+        try await until { clockReads >= readsAtBoundary + 2 }
+        try t.check(redraws == 0 && expiring.snapshot(.antigravity).status == .ready, "Exactly five minutes is still fresh")
+        expirationClock += 0.001
+        try await until { redraws > 0 }
+        try t.check(redraws == 1 && expiring.snapshot(.antigravity).status == .failure(.stale),
+                    "Displayed reading publishes a redraw only after five minutes")
+
+        var clock = observed + 299
+        var forces: [Bool] = []
+        let store = AiUsageStore(reader: { _, force in
+            forces.append(force)
+            return fresh
+        }, now: { clock })
+        store.refresh([.antigravity])
+        try await waitForReadings(store)
+        try t.check(store.snapshot(.antigravity).fetchedAt == observed && !store.snapshot(.antigravity).stale,
+                    "Antigravity uses the observation time before expiry")
+        clock += 1.001
+        let row = panelService(.antigravity, in: store)
+        try t.check(row.updateDate == nil && row.staleDate == observed && row.snapshot.status == .failure(.stale),
+                    "Expired value is dimmed and excluded from updated time without a new request")
+        store.refresh([.antigravity])
+        try await waitForReadings(store)
+        store.refresh([.antigravity], force: true)
+        try await waitForReadings(store)
+        try t.check(forces == [false, false, true], "Expired observation bypasses reuse and explicit refresh reaches Peer")
+        store.refresh([.antigravity])
+        store.refresh([.antigravity], force: true)
+        store.cancelAntigravityRefresh()
+        try t.check(!store.snapshot(.antigravity).refreshing && store.snapshot(.antigravity).reading == reading,
+                    "Hiding Antigravity cancels the lookup and keeps its last reading")
+        store.refresh([.antigravity])
+        try await waitForReadings(store)
+        try t.check(forces == [false, false, true, false], "Showing Antigravity again does not replay a canceled force request")
+    }
+
+    private static func verifyClosedPeerPort(_ t: Checks) async throws {
+        // Ask the kernel for a free loopback port, then release it so nothing listens there.
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw LibraryError.message("AI Usage: could not open loopback socket") }
+        var address = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        address.sin_len = UInt8(length)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bound = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
+            }
+        }
+        let port = UInt16(bigEndian: address.sin_port)
+        Darwin.close(fd)
+        guard bound, port != 0, port != 17848 else { throw LibraryError.message("AI Usage: could not reserve test port") }
+        let result = try await AiUsageAntigravityReader(port: port).read(force: true)
+        try t.check(result == .failure(.peerMissing), "Real URLSession identifies a closed loopback port as a missing Peer")
+    }
+
     private static func until(_ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(5)
         while !condition() {
@@ -252,7 +543,7 @@ enum AiUsageVerificationCommand {
         var calls: [AiUsageService: Int] = [:]
         let response = ReadFixture()
         response.result = .success(quota)
-        let store = AiUsageStore(reader: { id in
+        let store = AiUsageStore(reader: { id, _ in
             calls[id, default: 0] += 1
             return id == .gemini ? .signedOut : response.result
         }, now: { now })
@@ -260,7 +551,8 @@ enum AiUsageVerificationCommand {
         store.refresh(AiUsageService.allCases)
         store.refresh(AiUsageService.allCases, force: true)
         try await until { !store.snapshots.values.contains(where: \.refreshing) }
-        try t.check(calls.count == 6 && calls.values.allSatisfy { $0 == 1 }, "First reads and same-generation joins")
+        try t.check(calls.count == 7 && calls[.antigravity] == 2 && calls.filter { $0.key != .antigravity }.values.allSatisfy { $0 == 1 },
+                    "Same-generation reads join, with a forced follow-up for a running Peer lookup")
         store.refresh(AiUsageService.allCases)
         try t.check(!store.snapshots.values.contains(where: \.refreshing), "Reuses recent values")
         now += 121
@@ -291,7 +583,7 @@ enum AiUsageVerificationCommand {
         var first: CheckedContinuation<AiUsageResult, Never>?
         var reads = 0
         var oldReadReturned = false
-        let race = AiUsageStore(reader: { _ in
+        let race = AiUsageStore(reader: { _, _ in
             reads += 1
             if reads == 1 {
                 let result = await withCheckedContinuation { first = $0 }
@@ -313,7 +605,7 @@ enum AiUsageVerificationCommand {
         var oldColab: CheckedContinuation<AiUsageResult, Never>?
         var googleReads: [AiUsageService: Int] = [:]
         let account = ReadFixture()
-        let google = AiUsageStore(reader: { id in
+        let google = AiUsageStore(reader: { id, _ in
             googleReads[id, default: 0] += 1
             if id == .colab && googleReads[id] == 2 { return await withCheckedContinuation { oldColab = $0 } }
             if account.signedOut { return .signedOut }
@@ -559,7 +851,7 @@ enum AiUsageVerificationCommand {
         try verifyPresentationCopy(t, copy: copy, now: now, sampleWindow: sampleWindow)
         try verifyOrderAndLayout(t, defaults: defaults, settings: settings, now: now)
 
-        let reader: AiUsageStore.Reader = { (service: AiUsageService) -> AiUsageResult in
+        let reader: AiUsageStore.Reader = { service, _ in
             scenario.fixtureResult(for: service)
         }
         let fixture = AiUsageStore(reader: reader, now: { scenario.now })
@@ -581,7 +873,7 @@ enum AiUsageVerificationCommand {
         scenario.showsFailures = true
         fixture.beginAccountChange(AiUsageService.muse)
         fixture.endAccountChange(AiUsageService.muse)
-        let affected: [AiUsageService] = [.codex, .claude, .gemini]
+        let affected: [AiUsageService] = [.codex, .claude, .gemini, .antigravity]
         fixture.refresh(affected, force: true)
         try await waitForReadings(fixture)
         try verifyFailedReadings(t, fixture: fixture, copy: copy)
@@ -774,12 +1066,22 @@ enum AiUsageVerificationCommand {
         _ t: Checks, preview: V, panel: AiUsagePanelView, output: URL, minimum: CGFloat, now: Date
     ) throws {
         let claude = panelService(AiUsageService.claude, in: panel.usage)
+        func verifyServices() throws {
+            try withHostingView(preview, size: NSSize(width: 760, height: 900), appearance: .darkAqua) { host in
+                let items = reorderHandles(in: host).compactMap(\.item)
+                try t.check(Set(items.map(\.service)) == Set(AiUsageService.allCases) &&
+                            items.filter { $0.service == .antigravity }.map(\.section) == [.limits],
+                            "All seven services render with Antigravity in plan limits (\(panel.settings.aiUsageLayout))")
+            }
+        }
+        try verifyServices()
         let listSize = NSSize(width: minimum, height: 470)
         let list = try capture(preview, size: listSize, appearance: NSAppearance.Name.darkAqua)
         try list.write(to: output.appendingPathComponent("list.png"), options: Data.WritingOptions.atomic)
         try verifyRowMetadata(t, panel: panel, service: claude, now: now, width: minimum)
 
         panel.settings.aiUsageLayout = AiUsageLayout.meter
+        try verifyServices()
         let meterSize = NSSize(width: 760, height: 510)
         let meter = try capture(preview, size: meterSize, appearance: NSAppearance.Name.darkAqua)
         try meter.write(to: output.appendingPathComponent("meter.png"), options: Data.WritingOptions.atomic)
@@ -808,7 +1110,7 @@ enum AiUsageVerificationCommand {
             }
         }.padding(24).frame(maxHeight: .infinity, alignment: .top)
             .background(Color(nsColor: NSColor.windowBackgroundColor))
-        let size = NSSize(width: 680, height: 690)
+        let size = NSSize(width: 680, height: 900)
         let settingsPNG = try capture(content, size: size, appearance: NSAppearance.Name.aqua)
         try t.check(NSBitmapImageRep(data: settingsPNG)?.pixelsWide ?? 0 > 0, "Settings still renders with the service order controls")
         try settingsPNG.write(to: output.appendingPathComponent("settings.png"), options: Data.WritingOptions.atomic)
@@ -979,10 +1281,23 @@ enum AiUsageVerificationCommand {
         malformed.set(["colab", "colab", "muse", "invalid"], forKey: "aiUsageBalanceOrder")
         malformed.set(["weekly", "backwards"], forKey: "aiUsageSort")
         let repaired = AppSettings(defaults: malformed)
-        let repairedLimits = repaired.aiUsageServiceOrder == [.muse, .codex, .claude, .gemini]
+        let repairedLimits = repaired.aiUsageServiceOrder == [.muse, .codex, .claude, .gemini, .antigravity]
         let repairedBalances = repaired.aiUsageBalanceOrder == [.colab, .codex, .claudeAPI]
         try t.check(repaired.aiUsageLayout == .list && repaired.aiUsageSort == nil && repairedLimits && repairedBalances,
                     "Migration removes unknown, duplicate and out-of-section IDs and appends missing services")
+        let previous = EphemeralAppSettingsDefaults()
+        previous.set(["codex", "claude", "gemini", "muse"], forKey: "aiUsageServiceOrder")
+        previous.set(["gemini"], forKey: "hiddenAiUsageServices")
+        let upgraded = AppSettings(defaults: previous)
+        try t.check(upgraded.aiUsageServiceOrder == [.codex, .claude, .gemini, .muse, .antigravity] &&
+                    upgraded.visibleAiUsageServices.contains(.antigravity) && upgraded.hiddenAiUsageServices == [.gemini],
+                    "Existing settings gain a visible Antigravity at the end of plan limits")
+        upgraded.stepAiUsageService(.antigravity, in: .limits, by: -1)
+        upgraded.hiddenAiUsageServices.insert(.antigravity)
+        let reopened = AppSettings(defaults: previous)
+        try t.check(reopened.aiUsageServiceOrder.suffix(2) == [.antigravity, .muse] &&
+                    !reopened.visibleAiUsageServices.contains(.antigravity) && !AiUsageService.antigravity.hasWebSignIn,
+                    "Antigravity order and visibility persist without sign-in")
         let legacy = EphemeralAppSettingsDefaults()
         legacy.set(["colab", "muse", "codex", "claude-api"], forKey: "aiUsageServiceOrder")
         let migrated = AppSettings(defaults: legacy)
@@ -997,7 +1312,7 @@ enum AiUsageVerificationCommand {
                     "Settings arrows disable only the outer moves of each section")
         settings.hiddenAiUsageServices = [.gemini]
         settings.stepAiUsageService(.muse, in: limits, by: -1)
-        try t.check(settings.aiUsageServiceOrder == [.codex, .claude, .muse, .gemini] &&
+        try t.check(settings.aiUsageServiceOrder == [.codex, .claude, .muse, .gemini, .antigravity] &&
                     settings.aiUsageBalanceOrder == balances.defaultOrder, "Settings Move up affects only limits")
         settings.stepAiUsageService(.muse, in: limits, by: 1)
         try t.check(settings.aiUsageServiceOrder == limits.defaultOrder, "Settings Move down restores the limits order")
@@ -1069,7 +1384,7 @@ enum AiUsageVerificationCommand {
         let original = settings.aiUsageOrder(in: section)
         defer { settings.saveAiUsageOrder(original, in: section) }
         let preview = panel.background(Color.black)
-        let size = NSSize(width: 760, height: 630)
+        let size = NSSize(width: 760, height: 850)
         try withHostingView(preview, size: size, appearance: NSAppearance.Name.darkAqua) { host in
             guard let window = host.window else { throw LibraryError.message("AI Usage: missing fixture window") }
             let handles = reorderHandles(in: host)
@@ -1210,6 +1525,11 @@ enum AiUsageVerificationCommand {
                 let balance = AiUsageBalance(kind: .computeUnits, value: .units(570.2), perHour: 0.8)
                 let reading = AiUsageReading(balances: [balance])
                 return AiUsageResult.success(reading)
+            case .antigravity:
+                let reading = AiUsageReading(plan: "Fixture model", windows: [
+                    .init(percent: 42, minutes: 300), .init(percent: nil, minutes: 10_080)
+                ], observedAt: referenceDate)
+                return showsFailures ? .stale(reading, .peerFailed) : .success(reading)
             case .muse:
                 if showsFailures { return AiUsageResult.failure(AiUsageFailure.changed) }
                 let reset = referenceDate.addingTimeInterval(6 * 86_400 + 1800)

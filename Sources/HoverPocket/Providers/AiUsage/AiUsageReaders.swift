@@ -2,17 +2,16 @@ import Foundation
 import WebKit
 
 enum AiUsageCodexReader {
-    static func read() async -> AiUsageResult {
+    static func read(options: CodexAppServerClientOptions? = nil) async -> AiUsageResult {
         do {
-            let executable = try CodexExecutableResolver.resolve(nil)
-            let profile = try CodexVoiceAppServerProfile.prepare(executableURL: executable)
+            let launchOptions = try options ?? defaultLaunchOptions()
             try Task.checkCancellation()
-            let client = try await CodexAppServerClient.start(options: .init(
-                executableURL: executable, launchArguments: ["app-server", "--stdio"],
-                processEnvironment: profile.processEnvironment, workingDirectoryURL: profile.codexHomeURL,
-                requestTimeout: 20, clientName: "hover_pocket_usage", clientTitle: "HoverPocket AI Usage",
-                clientVersion: "1", experimentalAPI: true
-            ))
+            let client: CodexAppServerClient
+            do {
+                client = try await CodexAppServerClient.start(options: launchOptions)
+            } catch CodexAppServerClientError.transportEnded, CodexAppServerClientError.closed {
+                return .failure(.codexLaunchFailed)
+            }
             let result: AiUsageResult
             do {
                 result = try await read(client)
@@ -26,11 +25,22 @@ enum AiUsageCodexReader {
             return .failure(failure)
         } catch CodexAppServerClientError.executableNotFound, CodexAppServerClientError.executableNotRunnable {
             return .failure(.codexMissing)
+        } catch CodexAppServerClientError.launchFailed {
+            return .failure(.codexLaunchFailed)
         } catch CodexAppServerClientError.requestTimedOut {
             return .failure(.timeout)
         } catch {
             return .failure(.unavailable)
         }
+    }
+
+    private static func defaultLaunchOptions() throws -> CodexAppServerClientOptions {
+        let executable = try CodexExecutableResolver.resolve(nil)
+        let profile = try CodexVoiceAppServerProfile.prepare(executableURL: executable)
+        return .init(executableURL: executable, launchArguments: ["app-server", "--stdio"],
+                     processEnvironment: profile.processEnvironment, workingDirectoryURL: profile.codexHomeURL,
+                     requestTimeout: 20, clientName: "hover_pocket_usage", clientTitle: "HoverPocket AI Usage",
+                     clientVersion: "1", experimentalAPI: true)
     }
 
     static func read(_ client: CodexAppServerClient) async throws -> AiUsageResult {
@@ -55,7 +65,7 @@ final class AiUsageWebReader {
         case .gemini: "gemini.google.com"
         case .colab: "colab.research.google.com"
         case .muse: "muse.ai"
-        case .codex: ""
+        case .codex, .antigravity: ""
         }
         return host.isEmpty ? nil : URL(string: "https://\(host)/robots.txt")
     }
@@ -66,7 +76,7 @@ final class AiUsageWebReader {
         case .claudeAPI: URL(string: "https://platform.claude.com/login")
         case .gemini: URL(string: "https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fgemini.google.com%2Fusage")
         case .muse: URL(string: "https://muse.ai/")
-        case .codex, .colab: nil
+        case .codex, .antigravity, .colab: nil
         }
     }
 
@@ -115,7 +125,7 @@ final class AiUsageWebReader {
                 return .success(try AiUsageParsers.colab(response.body))
             case .muse:
                 return try await readMuse(session)
-            case .codex:
+            case .codex, .antigravity:
                 return .failure(.unavailable)
             }
         } catch let failure as AiUsageFailure {

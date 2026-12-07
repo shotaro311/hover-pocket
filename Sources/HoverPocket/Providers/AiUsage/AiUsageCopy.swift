@@ -13,6 +13,12 @@ struct AiUsageCopy {
 
     func error(_ error: AiUsageFailure) -> String {
         switch error {
+        case .peerMissing: text("Gemini Peerを起動すると最新の値を取得できます。", "Start Gemini Peer to get the latest values.")
+        case .peerFailed: text("Gemini Peerが利用枠を読み直せませんでした。agyのログインとステータス表示の設定を確認してください。", "Gemini Peer could not re-read the limits. Check the agy sign-in and status line setup.")
+        case .stale: text("古い値です（読み直せていません）。少し待って更新してください。", "This reading is old and was not renewed. Try again shortly.")
+        case .noSnapshot: text("Gemini Peerにまだ利用枠の記録がありません。少し待って更新してください。", "Gemini Peer has no reading yet. Try again shortly.")
+        case .noValues: text("記録に利用枠の値がありませんでした。少し待って更新してください。", "The reading had no values. Try again shortly.")
+        case .codexLaunchFailed: text("Codex CLIを起動できませんでした。", "Could not start the Codex CLI.")
         case .network: text("ネットワークに接続できませんでした。", "Could not connect to the service.")
         case .changed: text("使用状況を読み取れませんでした。", "Could not read the usage response.")
         case .timeout: text("使用状況の確認がタイムアウトしました。", "The usage request timed out.")

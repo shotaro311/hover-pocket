@@ -197,7 +197,7 @@ macOSローカル開発版668には、素材ライブラリ内のドラッグ整
 
 成功すると `HoverPocket launched` と表示されます。
 
-macOSのCodex app-server経路を確認する場合は、次のコマンドを使います。通常の解決順ではChatGPT.app同梱の互換Codexを優先し、OpenAI APIキーは使用しません。2つ目の検証も物理マイクは取得せず、無音トラックでaccount、voices、ephemeral thread、SDP、WebRTC、process終了をreadbackします。
+macOSのCodex app-server経路を確認する場合は、次のコマンドを使います。通常の解決順ではChatGPT.appの `Contents/Resources/codex-cli/bin/codex`、旧版の `Contents/Resources/codex` の順に同梱CLIを探し、OpenAI APIキーは使用しません。2つ目の検証も物理マイクは取得せず、無音トラックでaccount、voices、ephemeral thread、SDP、WebRTC、process終了をreadbackします。
 
 ```bash
 .build/debug/HoverPocket --require-codex-app-server-ready

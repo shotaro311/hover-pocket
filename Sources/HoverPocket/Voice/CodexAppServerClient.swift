@@ -586,6 +586,15 @@ actor CodexAppServerClient {
 }
 
 enum CodexExecutableResolver {
+    static let fixedPaths = [
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
+        "/Applications/ChatGPT.app/Contents/Resources/codex",
+        "/opt/homebrew/bin/codex",
+        "/usr/local/bin/codex",
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".local/bin/codex").path
+    ]
+
     static func resolve(_ explicitURL: URL?) throws -> URL {
         guard let candidate = try candidates(explicitURL).first else {
             throw CodexAppServerClientError.executableNotFound
@@ -605,16 +614,9 @@ enum CodexExecutableResolver {
             return [try validate(URL(fileURLWithPath: configured))]
         }
 
-        let paths = [
-            "/Applications/ChatGPT.app/Contents/Resources/codex",
-            "/opt/homebrew/bin/codex",
-            "/usr/local/bin/codex",
-            FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".local/bin/codex").path
-        ]
         var candidates: [URL] = []
         var seenPaths = Set<String>()
-        for path in paths where FileManager.default.isExecutableFile(atPath: path) {
+        for path in fixedPaths where FileManager.default.isExecutableFile(atPath: path) {
             let candidate = try validate(URL(fileURLWithPath: path))
             if seenPaths.insert(candidate.path).inserted {
                 candidates.append(candidate)
