@@ -249,6 +249,33 @@ enum AiUsageVerificationCommand {
         for body in ["<html></html>", #"{"data":{}}"#, #"{"data":{"viewer":{"rpcs":{}}}}"#, geminiText.replacingOccurrences(of: "0.25", with: "-0.5")] {
             try t.rejects("Gemini HTML, missing or negative data is unreadable") { _ = try AiUsageParsers.gemini(body) }
         }
+        // Shape of the usage page's own query on 2026-12-08 (values made up): usage under a viewer alias,
+        // followed by incremental results.
+        let geminiAliased = try AiUsageParsers.gemini(#"""
+        [{"data":{"viewer":{"status":{"featureGates":{"canSeeUsageLimits":true}},"if_g1_usage_limits":{"rpcs":{"id":"ViewerRpcs__viewer_rpcs_v1"}},
+          "if_can_see_usage_limits":{"rpcs":{"getUsageInfo":{"subscriptionTier":"TIER1","pools":[
+            {"poolType":"GXU_FIVE_HOURLY","percentageUsed":0.5,"remainingCredits":"2400","gxu":{"windowRefreshesAt":"2026-12-08T17:45:14.306349Z"}},
+            {"poolType":"GXU_WEEKLY","percentageUsed":0.0,"remainingCredits":"48384","gxu":{"windowRefreshesAt":"2026-12-14T05:45:14.306471Z"}}],
+            "useOverageAiCredits":false,"advancedSettings":null},"id":"ViewerRpcs__viewer_rpcs_v1"}}}}},
+         {"data":{"rpcs":{"id":"ViewerRpcs__viewer_rpcs_v1"}},"path":["viewer"]}]
+        """#)
+        try t.check(geminiAliased?.plan == "Pro" && geminiAliased?.windows.map(\.percent) == [50, 0], "Gemini usage under a viewer alias (2026-12 query) is read")
+        try t.rejects("Gemini retired query (data null with an error) is a format change, not signed out") {
+            _ = try AiUsageParsers.gemini(#"[{"data":null,"errors":[{"message":"field does not exist: ViewerRpcs.getUserStatus"}],"path":[]}]"#)
+        }
+        let geminiExpected = #"{"expected":[{"id":"usage:0","querySignature":"2/FAKEsig+=","variables":{"includeUsageLimits":true,"g1Request":{"entrypoints":["A"]}}}]}"#
+        let geminiPage = #"<script type="application/json" nonce="a">{"events":[]}</script><script type="application/json">{broken</script>"#
+            + #"<script type="application/json" nonce="b">"# + geminiExpected + #"</script><a href="https://accounts.google.com/SignOutOptions">"#
+        let geminiQuery = try AiUsageParsers.geminiUsageQuery(geminiPage)
+        try t.check(geminiQuery == .init(signature: "2/FAKEsig+=", variables: #"{"g1Request":{"entrypoints":["A"]},"includeUsageLimits":true}"#),
+            "Gemini reads the usage page's own query signature and variables")
+        try t.check(AiUsageWebReader.geminiPath(geminiQuery!).contains("query_signature=2%2FFAKEsig%2B%3D&variables=%7B%22g1Request%22"),
+            "Gemini query path encodes the discovered signature and variables")
+        try t.check(try AiUsageParsers.geminiUsageQuery(#"<script type="application/json">{"events":[]}</script><a href="https://accounts.google.com/ServiceLogin">"#) == nil,
+            "Gemini usage page without the query or account menu is signed out")
+        try t.rejects("Gemini usage page with the account menu but no query is a format change") {
+            _ = try AiUsageParsers.geminiUsageQuery(#"<script type="application/json">{"expected":[{"id":"other:0","querySignature":"s","variables":{}}]}</script>SignOutOptions"#)
+        }
 
         let colab = try AiUsageParsers.colab(")]}'\n" + #"{"currentBalance":87.6543,"consumptionRateHourly":0}"#)
         try t.check(colab.balances.first?.value == .units(87.6543) && colab.balances.first?.perHour == 0, "Colab preserves precision and true zero rate")

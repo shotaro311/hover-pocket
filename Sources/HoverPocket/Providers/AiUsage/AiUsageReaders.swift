@@ -57,6 +57,7 @@ enum AiUsageCodexReader {
 final class AiUsageWebReader {
     static let shared = AiUsageWebReader()
     private var museAction: String?
+    private var geminiQuery: AiUsageParsers.GeminiQuery?
 
     static func robots(_ service: AiUsageService) -> URL? {
         let host = switch service {
@@ -116,9 +117,7 @@ final class AiUsageWebReader {
             case .claude, .claudeAPI:
                 return try await readClaude(session, console: service == .claudeAPI)
             case .gemini:
-                let response = try await session.fetch(Self.geminiPath)
-                if let error = Self.classify(response) { return error }
-                return try AiUsageParsers.gemini(response.body).map(AiUsageResult.success) ?? .signedOut
+                return try await readGemini(session)
             case .colab:
                 let response = try await session.fetch("/tun/m/ccu-info?authuser=0")
                 if let error = Self.classify(response, colab: true) { return error }
@@ -173,15 +172,40 @@ final class AiUsageWebReader {
         }
     }
 
-    private static let geminiPath: String = {
-        // UsagePageQuery signature from CodexBar (MIT).
-        let signature = "2/dWbCvkVB0X16r9NPnxifeOAAqdCqMf0xeWvau9yPy7g="
-        let variables = #"{"g1Request":{"entrypoints":["GEMINI_USAGE_SETTINGS_UPGRADE_BANNER"]},"workspaceRequest":{"recommendationsForSurfaceRequests":[]}}"#
+    // Google retires query signatures (the CodexBar one stopped working by 2026-12-08), so the usage
+    // page's own query is read from the page, kept, and read again once when it stops parsing.
+    private func readGemini(_ session: AiUsageWebSession) async throws -> AiUsageResult {
+        if let cached = geminiQuery {
+            let response = try await session.fetch(Self.geminiPath(cached))
+            if let error = Self.classify(response) { return error }
+            do {
+                return try Self.geminiResult(response.body)
+            } catch AiUsageFailure.changed {
+                if geminiQuery == cached { geminiQuery = nil }
+            }
+        }
+        let page = try await session.fetch("/usage", headers: ["Accept": "text/html"], cap: 4 * 1_048_576)
+        if let result = Self.classify(page, allowsHTML: true) { return result }
+        guard let query = try AiUsageParsers.geminiUsageQuery(page.body) else { return .signedOut }
+        let response = try await session.fetch(Self.geminiPath(query))
+        if let error = Self.classify(response) { return error }
+        let result = try Self.geminiResult(response.body)
+        try Task.checkCancellation()
+        geminiQuery = query
+        return result
+    }
+
+    private static func geminiResult(_ body: String) throws -> AiUsageResult {
+        // Signed out, Google answers 200 with `"viewer": null` (checked 2026-11-18).
+        try AiUsageParsers.gemini(body).map(AiUsageResult.success) ?? .signedOut
+    }
+
+    static func geminiPath(_ query: AiUsageParsers.GeminiQuery) -> String {
         let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
-        let query = signature.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
-        let params = variables.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
-        return "/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?query_signature=\(query)&variables=\(params)"
-    }()
+        let signature = query.signature.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+        let variables = query.variables.addingPercentEncoding(withAllowedCharacters: unreserved) ?? ""
+        return "/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?query_signature=\(signature)&variables=\(variables)"
+    }
 
     private func readMuse(_ session: AiUsageWebSession) async throws -> AiUsageResult {
         let gate = try await session.fetch("/settings", headers: ["Accept": "text/html"], cap: 1_048_576)

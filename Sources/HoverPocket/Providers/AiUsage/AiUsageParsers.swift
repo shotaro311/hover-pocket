@@ -223,13 +223,15 @@ enum AiUsageParsers {
         return Decimal(amount) / pow(Decimal(10), Int(exponent))
     }
 
+    /// Since 2026-12 the usage page's query puts `rpcs.getUsageInfo` under a viewer alias
+    /// (`if_can_see_usage_limits`) and answers with a list of incremental results.
     static func gemini(_ body: String) throws -> AiUsageReading? {
         let raw = try json(body)
         for case let result as Object in (raw as? [Any] ?? [raw]) {
-            guard let viewer = (result["data"] as? Object)?["viewer"] else { continue }
-            if viewer is NSNull { return nil }
-            guard let info = ((viewer as? Object)?["rpcs"] as? Object)?["getUsageInfo"] as? Object,
-                  let pools = info["pools"] as? [Any] else { throw AiUsageFailure.changed }
+            guard let data = result["data"] as? Object else { continue }
+            if data["viewer"] is NSNull { return nil }
+            guard let info = geminiUsageInfo(data, depth: 4) else { continue }
+            guard let pools = info["pools"] as? [Any] else { throw AiUsageFailure.changed }
             var windows: [AiUsageWindow] = []
             for (type, minutes) in [("GXU_FIVE_HOURLY", 300), ("GXU_WEEKLY", 10_080)] {
                 guard let pool = pools.compactMap({ $0 as? Object }).first(where: { $0["poolType"] as? String == type }),
@@ -242,6 +244,41 @@ enum AiUsageParsers {
             return .init(plan: info["subscriptionTier"] as? String == "TIER1" ? "Pro" : nil, windows: windows)
         }
         throw AiUsageFailure.changed
+    }
+
+    private static func geminiUsageInfo(_ node: Object, depth: Int) -> Object? {
+        guard depth >= 0 else { return nil }
+        if let info = (node["rpcs"] as? Object)?["getUsageInfo"] as? Object { return info }
+        for case let child as Object in node.values {
+            if let info = geminiUsageInfo(child, depth: depth - 1) { return info }
+        }
+        return nil
+    }
+
+    struct GeminiQuery: Equatable, Sendable {
+        let signature: String
+        let variables: String
+    }
+
+    /// Reads the usage page's own query from `{"expected":[{"id":"usage:0","querySignature":…,"variables":{…}}]}`
+    /// in a JSON script block (checked 2026-12-08). Signed out, the same 200 page has neither that block nor
+    /// the account menu's SignOutOptions link, so `nil` (signed out) needs both to be missing.
+    static func geminiUsageQuery(_ html: String) throws -> GeminiQuery? {
+        let block = #/<script[^>]*type="application\/json"[^>]*>([\s\S]*?)<\/script>/#
+        for match in html.matches(of: block) {
+            guard let object = (try? JSONSerialization.jsonObject(with: Data(match.output.1.utf8))) as? Object,
+                  let expected = object["expected"] as? [Any] else { continue }
+            for case let entry as Object in expected {
+                guard (entry["id"] as? String)?.hasPrefix("usage:") == true,
+                      let signature = entry["querySignature"] as? String, !signature.isEmpty, signature.count <= 512,
+                      let variables = entry["variables"] as? Object,
+                      let data = try? JSONSerialization.data(withJSONObject: variables, options: [.sortedKeys]),
+                      data.count <= 4096, let text = String(data: data, encoding: .utf8) else { continue }
+                return GeminiQuery(signature: signature, variables: text)
+            }
+        }
+        if html.contains("SignOutOptions") { throw AiUsageFailure.changed }
+        return nil
     }
 
     static func colab(_ body: String) throws -> AiUsageReading {
