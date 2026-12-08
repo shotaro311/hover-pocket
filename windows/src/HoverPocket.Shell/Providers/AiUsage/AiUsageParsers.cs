@@ -379,7 +379,8 @@ internal static partial class AiUsageParsers
     /// Parses the Gemini app's usage query. Returns <c>null</c> when Google reports no signed-in viewer.
     /// <c>percentageUsed</c> is read as a fraction (0.25 = 25%), following CodexBar; on 2026-11-18 only
     /// 0.0 had been observed, so the unit is provisional until a non-zero value is compared with the
-    /// Gemini usage page.
+    /// Gemini usage page. Since 2026-12 the usage page's query puts <c>rpcs.getUsageInfo</c> under an alias
+    /// of the viewer (<c>if_can_see_usage_limits</c>), so it is looked up a few levels below the viewer.
     /// </summary>
     public static AiUsageReading? ParseGemini(string body)
     {
@@ -394,15 +395,18 @@ internal static partial class AiUsageParsers
             var results = document.RootElement.ValueKind == JsonValueKind.Array
                 ? document.RootElement.EnumerateArray().ToArray()
                 : [document.RootElement];
+            var sawViewer = false;
             foreach (var result in results)
             {
                 if (result.ValueKind != JsonValueKind.Object || !result.TryGetProperty("data", out var data)
-                    || data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("viewer", out var viewer)) continue;
-                if (viewer.ValueKind == JsonValueKind.Null) return null;
-                if (viewer.ValueKind != JsonValueKind.Object || !viewer.TryGetProperty("rpcs", out var rpcs)
-                    || rpcs.ValueKind != JsonValueKind.Object || !rpcs.TryGetProperty("getUsageInfo", out var info)
-                    || info.ValueKind != JsonValueKind.Object || !info.TryGetProperty("pools", out var pools)
-                    || pools.ValueKind != JsonValueKind.Array)
+                    || data.ValueKind != JsonValueKind.Object) continue;
+                if (data.TryGetProperty("viewer", out var viewer))
+                {
+                    if (viewer.ValueKind == JsonValueKind.Null) return null;
+                    sawViewer = true;
+                }
+                if (FindGeminiUsageInfo(data, 4) is not { } info) continue;
+                if (!info.TryGetProperty("pools", out var pools) || pools.ValueKind != JsonValueKind.Array)
                     throw new AiUsageParseException("gemini response has no usage pools");
 
                 var windows = new List<AiUsageWindow>();
@@ -416,8 +420,22 @@ internal static partial class AiUsageParsers
                 };
                 return new AiUsageReading(plan, windows);
             }
+            throw new AiUsageParseException(sawViewer ? "gemini response has no usage pools" : "gemini response has no viewer");
         }
-        throw new AiUsageParseException("gemini response has no viewer");
+    }
+
+    /// <summary>Finds the first <c>rpcs.getUsageInfo</c> object at most <paramref name="depth"/> levels below <paramref name="node"/>.</summary>
+    private static JsonElement? FindGeminiUsageInfo(JsonElement node, int depth)
+    {
+        if (node.ValueKind != JsonValueKind.Object || depth < 0) return null;
+        if (node.TryGetProperty("rpcs", out var rpcs) && rpcs.ValueKind == JsonValueKind.Object
+            && rpcs.TryGetProperty("getUsageInfo", out var info) && info.ValueKind == JsonValueKind.Object)
+            return info;
+        foreach (var property in node.EnumerateObject())
+        {
+            if (FindGeminiUsageInfo(property.Value, depth - 1) is { } found) return found;
+        }
+        return null;
     }
 
     private static void AddGeminiPool(List<AiUsageWindow> windows, JsonElement pools, string poolType, string kind, int minutes)

@@ -65,6 +65,7 @@ internal sealed partial class AiUsageWebReader
     private const int MaxBodyChars = 1_048_576;
 
     private string? _museActionId;
+    private (string Signature, string Variables)? _geminiQuery;
 
     public static Uri SignInUri(string service) => service switch
     {
@@ -212,26 +213,68 @@ internal sealed partial class AiUsageWebReader
         }
     }
 
-    private static async Task<AiUsageResult> ReadGeminiAsync(AiUsageWebSession session, CancellationToken cancellationToken)
+    private async Task<AiUsageResult> ReadGeminiAsync(AiUsageWebSession session, CancellationToken cancellationToken)
     {
         await session.NavigateAsync(new Uri("https://gemini.google.com/robots.txt"), NavigationTimeout, cancellationToken);
-        // UsagePageQuery of the Gemini app's usage page, as identified by CodexBar's gemini-web provider.
-        const string signature = "2/dWbCvkVB0X16r9NPnxifeOAAqdCqMf0xeWvau9yPy7g=";
-        var variables = JsonSerializer.Serialize(new
+        if (_geminiQuery is { } cached)
         {
-            g1Request = new { entrypoints = new[] { "GEMINI_USAGE_SETTINGS_UPGRADE_BANNER" } },
-            workspaceRequest = new { recommendationsForSurfaceRequests = Array.Empty<object>() }
-        });
-        var path = "/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?query_signature="
-            + Uri.EscapeDataString(signature) + "&variables=" + Uri.EscapeDataString(variables);
-        var response = await GetJsonAsync(session, path, cancellationToken);
+            var response = await GetGeminiUsageAsync(session, cached, cancellationToken);
+            try
+            {
+                return GeminiResult(response);
+            }
+            catch (AiUsageParseException)
+            {
+                // A retired query answers 200 with `"data": null` and a GraphQL error (seen 2026-12-08).
+                _geminiQuery = null;
+            }
+        }
+
+        // The usage page names its own query (signature and variables) in a JSON script block, and
+        // Google retires signatures, so the current one is read from the page instead of being kept.
+        var discovered = await session.EvaluateAsync(GeminiDiscoveryExpression, DiscoveryTimeout, cancellationToken);
+        using (var document = JsonDocument.Parse(discovered))
+        {
+            var root = document.RootElement;
+            if (root.TryGetProperty("signedOut", out var signedOut) && signedOut.ValueKind == JsonValueKind.True)
+                return AiUsageResult.SignedOut();
+            if (ReadDiscoveredString(root, "signature") is not { } signature
+                || ReadDiscoveredString(root, "variables") is not { } variables)
+                return AiUsageResult.Failure(ReadDiscoveredString(root, "error")
+                    is AiUsageErrorCodes.Network or AiUsageErrorCodes.Blocked
+                    ? ReadDiscoveredString(root, "error")!
+                    : AiUsageErrorCodes.Changed);
+            _geminiQuery = (signature, variables);
+        }
+
+        var fresh = await GetGeminiUsageAsync(session, _geminiQuery.Value, cancellationToken);
+        try
+        {
+            return GeminiResult(fresh);
+        }
+        catch (AiUsageParseException)
+        {
+            _geminiQuery = null;
+            throw;
+        }
+    }
+
+    private static Task<AiUsageFetchResponse> GetGeminiUsageAsync(AiUsageWebSession session,
+        (string Signature, string Variables) query, CancellationToken cancellationToken) =>
+        GetJsonAsync(session, "/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?query_signature="
+            + Uri.EscapeDataString(query.Signature) + "&variables=" + Uri.EscapeDataString(query.Variables), cancellationToken);
+
+    private static AiUsageResult GeminiResult(AiUsageFetchResponse response)
+    {
         if (Classify(response) is { } early) return early;
-        if (response.Body.TrimStart().StartsWith('<')) return AiUsageResult.Failure(AiUsageErrorCodes.Blocked);
         // Signed out, Google answers 200 with `"viewer": null` (checked 2026-11-18).
         return AiUsageParsers.ParseGemini(response.Body) is { } reading
             ? AiUsageResult.Success(reading)
             : AiUsageResult.SignedOut();
     }
+
+    private static string? ReadDiscoveredString(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     private async Task<AiUsageResult> ReadMuseAsync(AiUsageWebSession session, CancellationToken cancellationToken)
     {
@@ -346,6 +389,40 @@ internal sealed partial class AiUsageWebReader
             break;
           }
           return JSON.stringify({ error: "changed" });
+        })()
+        """;
+
+    // Checked 2026-12-08: signed in, /usage embeds `{"expected":[{"id":"usage:0","querySignature":…,"variables":{…}}]}`
+    // and the account menu's SignOutOptions link. Signed out, the same 200 page has neither, so a page
+    // without the query is "signed out" only when that link is also missing; otherwise it is a change.
+    // The request stays on gemini.google.com and only the signature and variables leave the page.
+    internal static string GeminiDiscoveryExpression =>
+        GeminiDiscoveryScript.Replace("/*READ_CAPPED*/", AiUsageWebSession.ReadCappedScript, StringComparison.Ordinal);
+
+    private const string GeminiDiscoveryScript = """
+        (async () => {
+          /*READ_CAPPED*/
+          if (location.origin !== "https://gemini.google.com") return JSON.stringify({ error: "network" });
+          let page;
+          try { page = await fetch("/usage", { credentials: "include", mode: "same-origin", redirect: "manual", headers: { Accept: "text/html" } }); }
+          catch { return JSON.stringify({ error: "network" }); }
+          if (page.type === "opaqueredirect") return JSON.stringify({ error: "blocked" });
+          if (page.status !== 200) return JSON.stringify({ error: "network" });
+          const html = await readCapped(page, 4 * 1024 * 1024);
+          if (html.truncated) return JSON.stringify({ error: "changed" });
+          for (const block of html.text.matchAll(/<script[^>]*type="application\/json"[^>]*>([\s\S]*?)<\/script>/g)) {
+            let json;
+            try { json = JSON.parse(block[1]); } catch { continue; }
+            const usage = Array.isArray(json?.expected)
+              ? json.expected.find((e) => typeof e?.id === "string" && e.id.startsWith("usage:"))
+              : null;
+            if (usage && typeof usage.querySignature === "string" && usage.querySignature.length <= 512
+                && usage.variables && typeof usage.variables === "object" && !Array.isArray(usage.variables)) {
+              const variables = JSON.stringify(usage.variables);
+              if (variables.length <= 4096) return JSON.stringify({ signature: usage.querySignature, variables });
+            }
+          }
+          return JSON.stringify(html.text.includes("SignOutOptions") ? { error: "changed" } : { signedOut: true });
         })()
         """;
 

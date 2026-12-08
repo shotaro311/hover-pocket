@@ -114,6 +114,24 @@ internal sealed class AiUsageVerifier
         ExpectParseFailure(() => AiUsageParsers.ParseGemini("""[{"data":{"viewer":{"rpcs":{"getUsageInfo":{"pools":[{"poolType":"GXU_WEEKLY","percentageUsed":-0.5}]}}}}}]"""),
             "gemini: a negative value is a format change, not 0%");
         ExpectParseFailure(() => AiUsageParsers.ParseGemini("""[{"data":{"viewer":{"rpcs":{}}}}]"""), "gemini: missing pools is a parse failure");
+        // Shape of the usage page's own query on 2026-12-08: getUsageInfo sits under a viewer alias and
+        // the answer is a list of incremental results (values here are made up).
+        var aliased = AiUsageParsers.ParseGemini("""
+            [{"data":{"viewer":{"status":{"featureGates":{"canSeeUsageLimits":true}},"if_g1_usage_limits":{"rpcs":{"id":"ViewerRpcs__viewer_rpcs_v1"}},
+              "if_can_see_usage_limits":{"rpcs":{"getUsageInfo":{"subscriptionTier":"TIER1","pools":[
+                {"poolType":"GXU_FIVE_HOURLY","percentageUsed":0.5,"remainingCredits":"2400","gxu":{"windowRefreshesAt":"2026-12-08T17:45:14.306349Z"}},
+                {"poolType":"GXU_WEEKLY","percentageUsed":0.0,"remainingCredits":"48384","gxu":{"windowRefreshesAt":"2026-12-14T05:45:14.306471Z"}}],
+                "useOverageAiCredits":false,"advancedSettings":null},"id":"ViewerRpcs__viewer_rpcs_v1"}}}}},
+             {"data":{"rpcs":{"id":"ViewerRpcs__viewer_rpcs_v1"}},"path":["viewer"]}]
+            """);
+        Check(aliased is { Plan: "Pro", Windows.Count: 2 } && aliased.Windows[0] is { Kind: "session", UsedPercent: 50 }
+            && aliased.Windows[1] is { Kind: "weekly", UsedPercent: 0 }, "gemini: usage under a viewer alias (2026-12 query) is read");
+        ExpectParseFailure(() => AiUsageParsers.ParseGemini("""
+            [{"data":null,"errors":[{"message":"field does not exist: ViewerRpcs.getUserStatus","extensions":{"status":{"code":3}}}],"path":[]}]
+            """), "gemini: a retired query (data null with an error) is a format change, not signed out");
+        Check(AiUsageWebReader.GeminiDiscoveryExpression.Contains("const readCapped", StringComparison.Ordinal)
+            && !AiUsageWebReader.GeminiDiscoveryExpression.Contains("/*READ_CAPPED*/", StringComparison.Ordinal),
+            "gemini: the discovery script carries the capped reader");
 
         VerifyAntigravityParser();
 
