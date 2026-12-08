@@ -2,10 +2,15 @@
 project_slug: hover-menu-preview
 updated: 2026-12-08
 updated_by: claude
-status: production-macos-0.2.20; production-windows-0.2.24
+status: production-macos-0.2.21; production-windows-0.2.24 (0.2.25 pending)
 ---
 
-## 2026-12-08 Windows・macOS: AI UsageのGeminiが読めなくなった不具合の修正（未配信）
+## 2026-12-08 macOS 0.2.21 配信、Windows 0.2.25 は未公開
+
+- ユーザーの「本番反映して」で、別社AIのレビューなしで配信した（共通ルールより今回の指示を優先）。[macOS 0.2.21（795）](https://github.com/shotaro311/hover-pocket/releases/tag/v0.2.21-795) を公開し、公証、読み戻し99項目、公開ZIPのGatekeeperに合格。このMacを0.2.21（PID 77117）へ更新し、データは更新前と一致。
+- Windows 0.2.25の配信とこのPCへの適用をWindowsのCodexに依頼したが、途中でWindows機に接続できなくなった（codex-peerとSSHの両方）。`win-v0.2.25` はまだ無い。接続を戻して続きを確かめる。[配信記録](2026-12/2026-12-08_hover-pocket-release-mac-0221-win-0225.md)。
+
+## 2026-12-08 Windows・macOS: AI UsageのGeminiが読めなくなった不具合の修正（macOSは0.2.21で配信、Windowsは0.2.25で未公開）
 
 - Googleが古いGraphQL署名を使えなくし、固定の署名で問い合わせていたGemini欄が「読み取れません」になっていた。使用量ページが埋め込む今の署名と変数を読んで保持し、失敗したら読み直す形にした。使用量の位置が別名の下に移ったので、解析も合わせた。
 - Windowsの検証用worktreeでビルドの警告0、`--verify ai-usage` 232項目が合格。実サイトでは、Macのサインイン済みChromeで新しい問い合わせが読め、Windowsの一時プロファイルではサインアウトと正しく判定した。Mac版も同じ方式に直し、警告0、`--verify-ai-usage` 310項目と、一時プロファイルでの実サイトの読み取り（サインアウトと正しく判定）が合格。Macの手元用アプリでは、ユーザーがサインイン済みのGemini欄に使用率が出たと確かめた。Windowsのサインイン済みでの表示、両OSの別社AIのレビュー、コミット、配信は未実施。[作業記録](2026-12/2026-12-08_hover-pocket-windows-gemini-usage.md)。
