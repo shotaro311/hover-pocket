@@ -175,7 +175,7 @@ final class HoverWindowController {
             }
         }
         let assets = AssetLibraryRuntime.shared
-        assets.onLayout = { [weak self] in self?.resizePreviewForPanelSizeChange() }
+        observeAssetSelectionChanges()
         assets.baselineSize = { [weak self] in PanelLayout.panelTotalSize(for: self?.settings.panelSize ?? .medium) }
         assets.closePanel = { [weak self] in self?.closePreview() }
         assets.openPanel = { [weak self] in self?.openPanel(showing: AssetsProvider.pluginID) }
@@ -192,9 +192,6 @@ final class HoverWindowController {
                 assets.textInput = false
                 if !assets.holdsPanel && !CodexChatController.shared.holdsPanel { self.closePreview() }
             }.store(in: &settingsCancellables)
-        menuStore.providerStore.$selectedPluginID.dropFirst().sink { id in
-            if id != AssetsProvider.pluginID { assets.endPreview(); assets.onLayout?() }
-        }.store(in: &settingsCancellables)
         let controller = PocketAppOSController.shared
         controller.providerStore = menuStore.providerStore
         controller.actionConfirmationEnabled = { [weak self] in self?.settings.voiceActionConfirmationEnabled ?? true }
@@ -220,6 +217,20 @@ final class HoverWindowController {
             self?.menuStore.providerStore.objectWillChange.send()
             self?.openPanel(showing: PocketDraftProvider.pluginID)
         }
+    }
+
+    private func observeAssetSelectionChanges() {
+        let assets = AssetLibraryRuntime.shared
+        assets.onLayout = { [weak self] in self?.resizePreviewForPanelSizeChange() }
+        var previousID = menuStore.providerStore.selectedPluginID
+        menuStore.providerStore.$selectedPluginID.dropFirst().sink { id in
+            defer { previousID = id }
+            guard id != AssetsProvider.pluginID else { return }
+            let enlarged = assets.panelSize != nil || assets.fullscreen
+            // Resizing restarts the window animation, so only leave an enlarged asset preview that way.
+            if previousID == AssetsProvider.pluginID || enlarged { assets.endPreview() }
+            if enlarged { assets.onLayout?() }
+        }.store(in: &settingsCancellables)
     }
 
     func openSettingsFromMenu() {
@@ -751,6 +762,45 @@ final class HoverWindowController {
         }
         await settlePanelSoakRunLoop(milliseconds: 500)
 
+        // Switching tools inside an open panel must not restart the window resize animation.
+        func measureOpenPanelSwitches() async throws -> (maximumMilliseconds: Double, resizeStarts: Int) {
+            observeAssetSelectionChanges()
+            let wasImmediate = panelSoakUsesImmediateTransitions
+            panelSoakUsesImmediateTransitions = false
+            defer { panelSoakUsesImmediateTransitions = wasImmediate }
+            openPanel(showing: providerIDs[0])
+            let openDeadline = Date().addingTimeInterval(2)
+            repeat { await settlePanelSoakRunLoop(milliseconds: 20) }
+            while (!liquidAnimator.isIdle || previewWindow.ignoresMouseEvents) && Date() < openDeadline
+            var maximumMilliseconds = 0.0
+            var resizeStarts = 0
+            for index in 1...20 {
+                let providerID = providerIDs[index % providerIDs.count]
+                let startedAt = CFAbsoluteTimeGetCurrent()
+                menuStore.providerStore.select(providerID)
+                previewWindow.contentView?.layoutSubtreeIfNeeded()
+                previewWindow.displayIfNeeded()
+                maximumMilliseconds = max(maximumMilliseconds, (CFAbsoluteTimeGetCurrent() - startedAt) * 1_000)
+                if !liquidAnimator.isIdle { resizeStarts += 1 }
+                let settleDeadline = Date().addingTimeInterval(1)
+                repeat { await settlePanelSoakRunLoop(milliseconds: 20) }
+                while !liquidAnimator.isIdle && Date() < settleDeadline
+                guard menuStore.providerStore.selectedPluginID == providerID, previewWindow.isVisible,
+                      previewWindow.frame.isApproximatelyEqual(to: expectedFrame) else {
+                    throw PanelSoakVerificationError.failed("panel_soak_open_switch_readback_failed iteration=\(index)")
+                }
+            }
+            closePreview()
+            let closeDeadline = Date().addingTimeInterval(2)
+            repeat { await settlePanelSoakRunLoop(milliseconds: 20) }
+            while previewWindow.isVisible && Date() < closeDeadline
+            return (maximumMilliseconds, resizeStarts)
+        }
+        let openSwitches = try await measureOpenPanelSwitches()
+        guard openSwitches.resizeStarts == 0 else {
+            throw PanelSoakVerificationError.failed("panel_soak_open_switch_restarted_resize:\(openSwitches.resizeStarts)")
+        }
+
         let baselineWindowCount = NSApp.windows.count
         let baselineTask = try PanelProcessMetrics.processTaskSnapshot()
         let baselineThreadCount = baselineTask.threadCount
@@ -852,6 +902,8 @@ final class HoverWindowController {
             recoveryCycles: recoveryCycles,
             animatedTransitionCycles: animatedTransitionCycles,
             warmOpenMaximumMilliseconds: maximumOpenMilliseconds,
+            openSwitchMaximumMilliseconds: openSwitches.maximumMilliseconds,
+            openSwitchResizeStarts: openSwitches.resizeStarts,
             baselineWindowCount: baselineWindowCount,
             finalWindowCount: finalWindowCount,
             baselineThreadCount: baselineThreadCount,

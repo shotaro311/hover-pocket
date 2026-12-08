@@ -7,6 +7,8 @@ struct PanelSoakVerificationResult: Sendable {
     let recoveryCycles: Int
     let animatedTransitionCycles: Int
     let warmOpenMaximumMilliseconds: Double
+    let openSwitchMaximumMilliseconds: Double
+    let openSwitchResizeStarts: Int
     let baselineWindowCount: Int
     let finalWindowCount: Int
     let baselineThreadCount: Int

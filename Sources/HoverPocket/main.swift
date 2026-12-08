@@ -233,6 +233,8 @@ if CommandLine.arguments.contains("--verify-panel-soak") {
             print("panel_soak_recovery_cycles=\(result.recoveryCycles)")
             print("panel_soak_animated_transition_cycles=\(result.animatedTransitionCycles)")
             print(String(format: "panel_soak_warm_open_max_ms=%.3f", result.warmOpenMaximumMilliseconds))
+            print(String(format: "panel_soak_open_switch_max_ms=%.3f", result.openSwitchMaximumMilliseconds))
+            print("panel_soak_open_switch_resize_starts=\(result.openSwitchResizeStarts)")
             print("panel_soak_windows=\(result.baselineWindowCount)->\(result.finalWindowCount)")
             print("panel_soak_threads=\(result.baselineThreadCount)->\(result.finalThreadCount),max=\(result.maximumThreadCount)")
             print(String(format: "panel_soak_rss_mib=%.3f->%.3f", result.baselineResidentMiB, result.finalResidentMiB))
