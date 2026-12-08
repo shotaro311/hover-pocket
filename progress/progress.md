@@ -1,9 +1,19 @@
 ---
 project_slug: hover-menu-preview
-updated: 2026-12-07
+updated: 2026-12-08
 updated_by: claude
 status: production-macos-0.2.20; production-windows-0.2.24
 ---
+
+## 2026-12-08 Windows・macOS: AI UsageのGeminiが読めなくなった不具合の修正（未配信）
+
+- Googleが古いGraphQL署名を使えなくし、固定の署名で問い合わせていたGemini欄が「読み取れません」になっていた。使用量ページが埋め込む今の署名と変数を読んで保持し、失敗したら読み直す形にした。使用量の位置が別名の下に移ったので、解析も合わせた。
+- Windowsの検証用worktreeでビルドの警告0、`--verify ai-usage` 232項目が合格。実サイトでは、Macのサインイン済みChromeで新しい問い合わせが読め、Windowsの一時プロファイルではサインアウトと正しく判定した。Mac版も同じ方式に直し、警告0、`--verify-ai-usage` 310項目と、一時プロファイルでの実サイトの読み取り（サインアウトと正しく判定）が合格。Macの手元用アプリでは、ユーザーがサインイン済みのGemini欄に使用率が出たと確かめた。Windowsのサインイン済みでの表示、両OSの別社AIのレビュー、コミット、配信は未実施。[作業記録](2026-12/2026-12-08_hover-pocket-windows-gemini-usage.md)。
+
+## 2026-12-08 macOS: パネル内のツール切り替えを軽くする（未配信）
+
+- 素材以外のツールへ切り替えるたびに、大きさが変わらなくても窓のサイズ変更アニメーション（同期の再描画、影の付け直し、表示リンク）が走っていた。素材の拡大・全画面から戻るときだけ走るようにした。`--verify-panel-soak` で開いたまま20回切り替えたとき、アニメーションの起動は20回から0回になり、起動したら失敗する検査も足した。
+- 警告0、`script/verify_mac_assets.sh` 一式が合格。`--verify-liquid-motion` の画面端の検査の失敗は変更前のHEADでも同じで、以前からある。修正版をリリース構成でこのMacに起動し（本番0.2.20は停止中）、ユーザーが「軽くなった」と確かめた。未コミット、未レビュー、未配信。[作業記録](2026-12/2026-12-08_hover-pocket-mac-panel-switch.md)。
 
 ## 2026-12-07 macOS: Codexの読み取り失敗の修正とAntigravity欄の追加（macOS 0.2.20として配信）
 
