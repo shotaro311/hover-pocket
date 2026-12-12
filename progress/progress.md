@@ -1,9 +1,14 @@
 ---
 project_slug: hover-menu-preview
-updated: 2026-12-08
-updated_by: claude
-status: production-macos-0.2.21; production-windows-0.2.25
+updated: 2026-12-12
+updated_by: codex
+status: production-macos-0.2.22; production-windows-0.2.26
 ---
+
+## 2026-12-12 macOS 0.2.22・Windows 0.2.26 配信
+
+- カレンダーの読み込みや日常操作を改善し、Windowsにディスプレイごとの輝度切り替えを追加。両OSの配信先からダウンロードし直した検査は99項目すべてに合格した。MacとWindowsの両端末でも更新後の起動と保存データを確認した。
+- Windowsは従来どおり未署名の公開ベータ。Macは署名・公証済み。実際のGoogle接続での速度や予定の書き込み、実機の輝度変更は未確認。[配信先・検証と復旧方法](2026-12/2026-12-12_hover-pocket-release-mac-0222-win-0226.md)
 
 ## 2026-12-08〜09 macOS 0.2.21・Windows 0.2.25 配信
 
