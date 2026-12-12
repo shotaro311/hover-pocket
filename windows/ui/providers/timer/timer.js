@@ -1,3 +1,5 @@
+import { on } from "../../js/bridge.js";
+
 const styleHref = "./providers/timer/timer.css";
 const colors = ["blue", "green", "orange", "pink"];
 
@@ -7,6 +9,12 @@ const colors = ["blue", "green", "orange", "pink"];
 export function renderTimerProvider(context) {
   ensureStyle(styleHref);
   let tickHandle = 0;
+  let version = 0;
+  let hidden = false;
+  const offClosed = on("panel.closed", () => {
+    hidden = true;
+    window.clearInterval(tickHandle);
+  });
   const root = document.createElement("section");
   root.className = "hp-timer";
   root.innerHTML = `<div class="hp-timer-stack" data-stack></div>`;
@@ -15,7 +23,10 @@ export function renderTimerProvider(context) {
 
   async function load() {
     try {
-      draw(await context.request("timer.getState"));
+      hidden = false;
+      const current = ++version;
+      const state = await context.request("timer.getState");
+      if (current === version) draw(state);
     } catch (error) {
       root.querySelector("[data-stack]").innerHTML = `<div class="hp-timer-empty">${tx(context.state, "タイマーを読み込めません。", "Timer bridge unavailable")}</div>`;
     }
@@ -36,7 +47,11 @@ export function renderTimerProvider(context) {
     }
     root.querySelector("[data-stack]").replaceChildren(...sections);
 
-    tickHandle = window.setInterval(() => updateClocks(root), 50);
+    const timing = state.runningStopwatches?.some(item => item.startedAtUtc);
+    const countingDown = state.runningTimers?.some(item => !item.isPaused);
+    if (!hidden && (timing || countingDown)) {
+      tickHandle = window.setInterval(() => updateClocks(root), timing ? 50 : 250);
+    }
     updateClocks(root);
   }
 
@@ -195,7 +210,8 @@ export function renderTimerProvider(context) {
     return form;
 
     function updatePreset(patch) {
-      mutate("timer.updateStopwatchDraft", { preset: { ...preset, ...patch } });
+      Object.assign(preset, patch);
+      void mutate("timer.updateStopwatchDraft", { preset }, "color" in patch);
     }
   }
 
@@ -260,10 +276,14 @@ export function renderTimerProvider(context) {
       preset: livePreset(),
     }));
     for (const input of form.querySelectorAll("[data-duration-field]")) {
+      input.addEventListener("input", syncStart);
       input.addEventListener("change", () => updatePreset(readDurationPatch(form, kind)));
     }
     for (const rail of form.querySelectorAll("[data-duration-rail]")) {
-      rail.addEventListener("input", () => syncDurationFieldsFromRail(rail.closest("[data-duration]")));
+      rail.addEventListener("input", () => {
+        syncDurationFieldsFromRail(rail.closest("[data-duration]"));
+        syncStart();
+      });
       rail.addEventListener("change", () => updatePreset(readDurationPatch(form, kind)));
     }
     return form;
@@ -272,8 +292,15 @@ export function renderTimerProvider(context) {
      * @param {Partial<any>} patch
      */
     function updatePreset(patch) {
-      const next = { ...preset, ...patch };
-      mutate("timer.updateDraft", { kind, preset: next });
+      Object.assign(preset, patch);
+      // A blur caused by pressing Start must not detach the button before click.
+      void mutate("timer.updateDraft", { kind, preset }, "color" in patch || "soundEnabled" in patch);
+    }
+
+    function syncStart() {
+      const duration = readDurationPatch(form, kind);
+      form.querySelector("[data-start]").disabled = !canStart ||
+        !(kind === "pomodoro" ? duration.workDurationSeconds > 0 : duration.durationSeconds > 0);
     }
 
     function livePreset() {
@@ -289,14 +316,25 @@ export function renderTimerProvider(context) {
    * @param {string} method
    * @param {unknown=} params
    */
-  async function mutate(method, params = undefined) {
-    const next = await context.request(method, params);
-    draw(next);
+  async function mutate(method, params = undefined, redraw = true) {
+    const current = redraw ? ++version : version;
+    try {
+      const next = await context.request(method, params);
+      if (redraw && current === version) draw(next);
+    } catch {
+      if (current !== version || !root.isConnected) return;
+      const notice = root.querySelector("[role=alert]") ?? document.createElement("div");
+      notice.setAttribute("role", "alert");
+      notice.textContent = tx(context.state, "変更を保存できません。もう一度お試しください。", "Could not save. Please try again.");
+      root.querySelector("[data-stack]").prepend(notice);
+    }
   }
 
   return {
     refresh: load,
     dispose() {
+      ++version;
+      offClosed();
       window.clearInterval(tickHandle);
     },
   };
@@ -308,7 +346,9 @@ function updateClocks(root) {
     const pausedRaw = row.dataset.pausedRemaining ?? "";
     const end = Date.parse(row.dataset.endAt ?? "");
     const remaining = pausedRaw !== "" ? Number(pausedRaw) : Math.max(0, (end - now) / 1000);
-    row.querySelector("[data-remaining]").textContent = timeText(remaining);
+    const label = row.querySelector("[data-remaining]");
+    const next = timeText(remaining);
+    if (label.textContent !== next) label.textContent = next;
   }
 
   for (const stopwatch of root.querySelectorAll("[data-stopwatch]")) {

@@ -19,11 +19,13 @@ internal sealed class ClipboardVerifier
         {
             VerifyCrud(root);
             VerifyTrim(root);
+            VerifyManagedImageNames(root);
             VerifyFavoritesAndLegacyCompatibility(root);
             VerifyPngNormalizationAndDedup(root);
             VerifyLazyImages(root);
             VerifyPersistenceAndRestore(root);
             VerifyCorruptJsonRecovery(root);
+            VerifyUnreadableSettings(root);
             VerifyPrivateModeTransitions(root).GetAwaiter().GetResult();
             VerifyDragDataFormats(root);
         }
@@ -90,6 +92,39 @@ internal sealed class ClipboardVerifier
         {
             _failures.Add("CRUD: clear did not remove image PNG file");
         }
+    }
+
+    private void VerifyManagedImageNames(string root)
+    {
+        var directory = Path.Combine(root, "managed-names");
+        Directory.CreateDirectory(directory);
+        var valid = new ClipboardHistoryStore(directory);
+        valid.AddImage(ClipboardHistoryStore.CreateProbeBitmap());
+        var image = valid.ImageItems.Single();
+        var sibling = Path.Combine(root, "unrelated.png");
+        File.WriteAllText(sibling, "keep");
+        File.WriteAllText(Path.Combine(directory, "other.txt"), "keep");
+        var metadata = new
+        {
+            imageItems = new[]
+            {
+                new { image.Id, image.FileName, image.ContentHash },
+                new { Id = Guid.NewGuid(), FileName = sibling, ContentHash = "fixture" },
+                new { Id = Guid.NewGuid(), FileName = "other.txt", ContentHash = "fixture" }
+            }
+        };
+        File.WriteAllText(valid.HistoryPath, JsonSerializer.Serialize(metadata, JsonSerializerOptions.Web));
+        var loaded = new ClipboardHistoryStore(directory);
+        if (!loaded.ImageItems.Select(i => i.Id).SequenceEqual([image.Id]))
+        {
+            _failures.Add("managed names: history accepted an unrelated image or a non-PNG");
+            return;
+        }
+
+        loaded.Clear();
+        if (File.Exists(valid.ImagePath(image)) || File.ReadAllText(sibling) != "keep"
+            || File.ReadAllText(Path.Combine(directory, "other.txt")) != "keep")
+            _failures.Add("managed names: cleanup did not preserve unrelated files");
     }
 
     private void VerifyTrim(string root)
@@ -190,6 +225,9 @@ internal sealed class ClipboardVerifier
             _failures.Add("favorites: image trim removed a favorite item or PNG");
         }
 
+        if (trimStore.TextItems.Count(item => !item.Favorite) != ClipboardHistoryStore.MaxTextItems
+            || trimStore.ImageItems.Count(item => !item.Favorite) != ClipboardHistoryStore.MaxImageItems)
+            _failures.Add("favorites: saved items consumed the normal history quota");
         VerifyLegacyFavoriteDefaults(root);
     }
 
@@ -281,15 +319,43 @@ internal sealed class ClipboardVerifier
 
     private void VerifyCorruptJsonRecovery(string root)
     {
+        var mixed = Path.Combine(root, "mixed");
+        Directory.CreateDirectory(mixed);
+        File.WriteAllText(Path.Combine(mixed, "history.json"), """
+            {"textItems":[null,{"id":"2bc9b41e-fd46-42ae-92e6-918ced1a5e34","text":"keep"}],"imageItems":[null]}
+            """);
+        var partial = new ClipboardHistoryStore(mixed);
+        if (partial.TextItems.SingleOrDefault()?.Text != "keep" || partial.LastErrorMessage is null)
+            _failures.Add("partial recovery: a null row hid a healthy item");
+        partial.AddText("next");
+        if (!Directory.EnumerateFiles(mixed, "*.recovery").Any()) _failures.Add("partial recovery: original not retained");
+
         var directory = Path.Combine(root, "corrupt");
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, "history.json"), "{ not valid json");
+        var path = Path.Combine(directory, "history.json");
+        var original = File.ReadAllBytes(path);
         var store = new ClipboardHistoryStore(directory);
         if (store.TextItems.Count != 0
             || store.ImageItems.Count != 0
             || string.IsNullOrWhiteSpace(store.LastErrorMessage))
         {
             _failures.Add("corrupt JSON: defaults were not restored with an error message");
+        }
+        if (!File.ReadAllBytes(path).SequenceEqual(original))
+            _failures.Add("corrupt history changed during load");
+        store.AddText("first edit");
+        if (!Directory.EnumerateFiles(directory, "history.json.*.recovery").Any(p => File.ReadAllBytes(p).SequenceEqual(original))
+            || new ClipboardHistoryStore(directory).TextItems.Single().Text != "first edit")
+            _failures.Add("corrupt history or first edit could not be recovered");
+
+        var saved = File.ReadAllBytes(path);
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            try { store.AddText("second edit"); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            if (!saved.SequenceEqual(File.ReadAllBytes(path)) || Directory.EnumerateFiles(directory, "*.tmp").Any())
+                _failures.Add("failed history save changed the document or left temporary data");
         }
     }
 
@@ -320,10 +386,53 @@ internal sealed class ClipboardVerifier
         VerifyConsole.WriteLine("PASS clipboard images: metadata-only list without file access, bounded thumbnail, byte-identical full preview, deleted/unknown IDs rejected");
     }
 
+    private void VerifyUnreadableSettings(string root)
+    {
+        var store = new UserSettingsStore(Path.Combine(root, "privacy-settings"));
+        string[] providers = ["clipboard"];
+        var original = store.Load(providers);
+        if (original.ClipboardPrivateMode || !File.Exists(store.SettingsPath))
+            _failures.Add("missing settings: first-run defaults were not saved");
+        original.ClipboardPrivateMode = true;
+        store.Save(original);
+        var saved = File.ReadAllBytes(store.SettingsPath);
+
+        void CheckStopped(UserSettings settings)
+        {
+            var monitor = new FakeClipboardMonitor { FailOnStart = true };
+            using var bridge = new ClipboardBridgeController(NewStore(root, "privacy-history"), monitor,
+                () => settings, (_, _) => Task.FromResult<object?>(null), () => true);
+            bridge.ApplySettings(settings, providerVisible: true);
+            if (!settings.ClipboardPrivateMode || monitor.Starts != 0)
+                _failures.Add("unreadable settings: clipboard monitoring was requested");
+        }
+
+        using (File.Open(store.SettingsPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            CheckStopped(store.LoadForBootstrap(providers));
+        if (!File.ReadAllBytes(store.SettingsPath).SequenceEqual(saved) || !store.Load(providers).ClipboardPrivateMode)
+            _failures.Add("temporarily locked settings were not preserved");
+
+        foreach (var invalid in new[] { "{", "null", """{"providerOrder":null}""" })
+        {
+            File.WriteAllText(store.SettingsPath, invalid);
+            CheckStopped(store.LoadForBootstrap(providers));
+            CheckStopped(store.Load(providers));
+            if (File.ReadAllText(store.SettingsPath) != invalid)
+                _failures.Add("corrupt settings changed during load");
+        }
+
+        var previous = File.ReadAllBytes(store.SettingsPath);
+        store.Save(store.Load(providers));
+        if (!Directory.EnumerateFiles(store.RootDirectory, "settings.json.*.recovery").Any(p => File.ReadAllBytes(p).SequenceEqual(previous))
+            || !store.Load(providers).ClipboardPrivateMode)
+            _failures.Add("first settings edit lost the unreadable version or resumed monitoring");
+    }
+
     private async Task VerifyPrivateModeTransitions(string root)
     {
         var currentSettings = UserSettingsStore.CreateDefault(["clipboard"]);
         currentSettings.ClipboardPrivateMode = false;
+        var captures = 0;
         var monitor = new FakeClipboardMonitor();
         ClipboardBridgeController? controller = null;
         controller = new ClipboardBridgeController(
@@ -336,7 +445,7 @@ internal sealed class ClipboardVerifier
                 controller!.ApplySettings(currentSettings, providerVisible: true);
                 return Task.FromResult<object?>(controller.BuildState());
             },
-            () => true);
+            () => true, captureClipboard: (_, _, _) => { captures++; return Task.CompletedTask; });
         using (controller)
         {
             controller.ApplySettings(currentSettings, providerVisible: true);
@@ -359,6 +468,7 @@ internal sealed class ClipboardVerifier
                 _failures.Add("private mode: monitor did not restart when private mode was disabled");
             }
 
+            if (captures != 0) _failures.Add("private mode: starting a listener must not capture the previous clipboard");
             controller.ApplySettings(currentSettings, providerVisible: false);
             if (monitor.IsListening)
             {
@@ -415,9 +525,13 @@ internal sealed class ClipboardVerifier
         public event EventHandler? ClipboardUpdated;
 
         public bool IsListening { get; private set; }
+        public bool FailOnStart { get; init; }
+        public int Starts { get; private set; }
 
         public void Start()
         {
+            Starts++;
+            if (FailOnStart) throw new InvalidOperationException("Test monitor cannot read the clipboard.");
             IsListening = true;
         }
 

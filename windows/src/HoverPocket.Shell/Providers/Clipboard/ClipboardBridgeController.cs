@@ -11,6 +11,8 @@ internal sealed class ClipboardBridgeController : IDisposable
 {
     private readonly ClipboardHistoryStore _store;
     private readonly IClipboardMonitor _monitor;
+    private readonly Func<string, bool, Func<bool>, Task> _captureClipboard;
+    private long _captureRevision;
     private readonly Func<UserSettings> _settingsProvider;
     private readonly Func<bool, CancellationToken, Task<object?>> _setPrivateModeAsync;
     private readonly Func<bool> _providerVisibleProvider;
@@ -26,11 +28,13 @@ internal sealed class ClipboardBridgeController : IDisposable
         IClipboardMonitor monitor,
         Func<UserSettings> settingsProvider,
         Func<bool, CancellationToken, Task<object?>> setPrivateModeAsync,
-        Func<bool> providerVisibleProvider, HoverPocket.Assets.AssetStore? library = null)
+        Func<bool> providerVisibleProvider, HoverPocket.Assets.AssetStore? library = null,
+        Func<string, bool, Func<bool>, Task>? captureClipboard = null)
     {
         _store = store; _library = library;
         _store.ImageCopied += OnImageCopied;
         _monitor = monitor;
+        _captureClipboard = captureClipboard ?? store.CaptureCurrentClipboardAsync;
         _settingsProvider = settingsProvider;
         _setPrivateModeAsync = setPrivateModeAsync;
         _providerVisibleProvider = providerVisibleProvider;
@@ -43,7 +47,9 @@ internal sealed class ClipboardBridgeController : IDisposable
     {
         if (!Guid.TryParse(id, out var parsed)) throw new ArgumentException("画像が見つかりません。");
         var item = _store.ImageItems.FirstOrDefault(image => image.Id == parsed) ?? throw new ArgumentException("画像が見つかりません。");
-        var result = await library.ImportAsync(_store.ImagePath(item), internet: true, token: token);
+        var path = _store.ImagePath(item);
+        if (!_store.IsManagedImage(path)) throw new FileNotFoundException("画像が見つかりません。");
+        var result = await library.ImportAsync(path, internet: true, token: token);
         if (result.Status == "saved" && result.AssetId is not null) await library.UpdateAsync([result.AssetId], "rename", $"クリップボード画像 {item.CreatedAt.LocalDateTime:yyyy-MM-dd HH-mm-ss}.png");
         return result;
     }
@@ -63,6 +69,8 @@ internal sealed class ClipboardBridgeController : IDisposable
 
     public void ApplySettings(UserSettings settings, bool providerVisible)
     {
+        if (_privateMode != settings.ClipboardPrivateMode || _providerVisible != providerVisible
+            || (!providerVisible && !settings.LibraryAutoImportClipboardImages)) _captureRevision++;
         _providerVisible = providerVisible;
         _privateMode = settings.ClipboardPrivateMode;
         if ((_providerVisible || settings.LibraryAutoImportClipboardImages) && !_privateMode)
@@ -72,7 +80,6 @@ internal sealed class ClipboardBridgeController : IDisposable
                 if (!_monitor.IsListening)
                 {
                     _monitor.Start();
-                    _store.CaptureCurrentClipboard("monitor-start", imagesOnly: !_providerVisible);
                 }
             }
             catch (InvalidOperationException)
@@ -121,24 +128,18 @@ internal sealed class ClipboardBridgeController : IDisposable
         _monitor.Dispose();
     }
 
-    private Task<object?> CopyTextAsync(JsonElement? parameters, CancellationToken cancellationToken)
+    private async Task<object?> CopyTextAsync(JsonElement? parameters, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult<object?>(new
-        {
-            copied = _store.CopyText(ReadRequiredGuid(parameters, "id")),
-            state = BuildState()
-        });
+        var copied = await _store.CopyTextAsync(ReadRequiredGuid(parameters, "id"));
+        return new { copied, state = BuildState() };
     }
 
-    private Task<object?> CopyImageAsync(JsonElement? parameters, CancellationToken cancellationToken)
+    private async Task<object?> CopyImageAsync(JsonElement? parameters, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult<object?>(new
-        {
-            copied = _store.CopyImage(ReadRequiredGuid(parameters, "id")),
-            state = BuildState()
-        });
+        var copied = await _store.CopyImageAsync(ReadRequiredGuid(parameters, "id"));
+        return new { copied, state = BuildState() };
     }
 
     private Task<object?> ClearAsync(JsonElement? parameters, CancellationToken cancellationToken)
@@ -237,6 +238,9 @@ internal sealed class ClipboardBridgeController : IDisposable
     private async void OnImageCopied(byte[] png, DateTimeOffset copiedAt)
     {
         if (_disposed || _privateMode || !_settingsProvider().LibraryAutoImportClipboardImages || _library is null) return;
+        var retryMessage = _providerVisible
+            ? "画像をライブラリへ保存できませんでした。クリップボード履歴から保存を再試行できます。"
+            : "画像をライブラリへ保存できませんでした。画像をもう一度コピーしてください。";
         await _autoImports.WaitAsync();
         string? directory = null;
         try
@@ -248,10 +252,10 @@ internal sealed class ClipboardBridgeController : IDisposable
             await File.WriteAllBytesAsync(path, png);
             if (_disposed || _privateMode || !_settingsProvider().LibraryAutoImportClipboardImages) return;
             var result = await _library.ImportAsync(path, internet: true);
-            if (result.Status == "failed") _store.SetLastError("画像をライブラリへ保存できませんでした。クリップボード履歴から保存を再試行できます。");
+            if (result.Status == "failed") _store.SetLastError(retryMessage);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
-        { _store.SetLastError("画像をライブラリへ保存できませんでした。クリップボード履歴から保存を再試行できます。"); }
+        { _store.SetLastError(retryMessage); }
         catch (ObjectDisposedException) when (_disposed) { }
         finally
         {
@@ -270,7 +274,9 @@ internal sealed class ClipboardBridgeController : IDisposable
             return;
         }
 
-        _store.CaptureCurrentClipboard("WM_CLIPBOARDUPDATE", imagesOnly: !_providerVisible);
+        var revision = ++_captureRevision;
+        _ = _captureClipboard("WM_CLIPBOARDUPDATE", !_providerVisible,
+            () => !_disposed && !_privateMode && revision == _captureRevision);
     }
 
     private static ClipboardHistoryItemKind ParseKind(string value)

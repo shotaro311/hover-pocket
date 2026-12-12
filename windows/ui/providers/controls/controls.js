@@ -174,6 +174,8 @@ export function renderControlsProvider(context) {
       return;
     }
 
+    // Reconcile optimistic controls even if the device returned its previous value.
+    currentDisplaySignature = "";
     const value = state.queuedValue;
     state.queuedValue = null;
     state.inFlight = true;
@@ -218,9 +220,13 @@ export function renderControlsProvider(context) {
     });
     if (previous) {
       const restoreFocus = document.activeElement === previous.querySelector("[data-contrast-toggle]");
+      const focusedDisplay = document.activeElement?.closest("[data-brightness-toggle]")?.closest("[data-display-id]")?.dataset.displayId;
       previous.replaceWith(next);
       if (restoreFocus) {
         next.querySelector("[data-contrast-toggle]").focus({ preventScroll: true });
+      } else if (focusedDisplay) {
+        [...next.querySelectorAll("[data-display-id]")].find(row => row.dataset.displayId === focusedDisplay)
+          ?.querySelector("[data-brightness-toggle]")?.focus({ preventScroll: true });
       }
     } else {
       root.prepend(next);
@@ -422,7 +428,7 @@ export function renderControlsProvider(context) {
 
   refresh();
   const mediaClock = window.setInterval(() => {
-    if (currentSnapshot) {
+    if (currentSnapshot?.media?.available && !root.hidden) {
       patchMediaPosition(root, currentSnapshot);
     }
   }, 500);
@@ -489,6 +495,12 @@ export function renderControlsProvider(context) {
             failures.push("display heading toggle missing or reports the wrong state");
           }
 
+          for (const [index, row] of [...replacement.querySelectorAll(".hp-control-row")].entries()) {
+            const quick = row.querySelector("[data-brightness-toggle]");
+            if (Boolean(quick) !== displays[index].supported || (quick && !quick.title.includes(expected[index]))) {
+              failures.push("brightness action missing, mislabeled or shown on an unsupported display");
+            }
+          }
           const contrastLines = [...replacement.querySelectorAll("[data-contrast-adjustment]")];
           if (contrastLines.length !== (contrastVisible ? 2 : 0)) {
             failures.push("wrong number of contrast lines");
@@ -677,6 +689,19 @@ async function verifyDisplayInteraction(appState, displays, failures) {
     if (!canvas || canvas !== root.querySelector("canvas[data-live-preview]")) {
       failures.push("contrast toggle/save or display refresh recreated the live preview canvas");
     }
+    for (const target of [0, 100]) {
+      const quick = root.querySelectorAll("[data-brightness-toggle]")[1];
+      const count = operations.length;
+      quick?.click();
+      const sent = operations[count];
+      if (operations.length !== count + 1 || sent?.id !== displays[1].id ||
+          sent.method !== brightness || sent.value !== target) {
+        failures.push("brightness toggle must send one endpoint to the selected display");
+        break;
+      }
+      finishWrites.at(-1)();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
   } finally {
     finishInitialSettings({ visible: false });
     provider.dispose();
@@ -755,6 +780,26 @@ function displaySection(displays, appState, queueDisplayUpdate, options) {
       const brightnessValue = title.querySelector("span");
       const brightnessSlider = displayRange("controls.setBrightness", display.id, brightness, brightnessName,
         brightnessValue, queueDisplayUpdate);
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.dataset.brightnessToggle = "";
+      const showTarget = () => {
+        const toMax = brightnessSlider.valueAsNumber === 0;
+        toggle.textContent = toMax ? text(appState, "☀ 最大", "☀ Max") : text(appState, "☾ 最小", "☾ Min");
+        toggle.title = names[index] + " · " + (toMax
+          ? text(appState, "明るさを最大にする（100%）", "Set brightness to maximum (100%)")
+          : text(appState, "明るさを最小にする（0%）", "Set brightness to minimum (0%)"));
+        toggle.setAttribute("aria-label", toggle.title);
+      };
+      toggle.addEventListener("click", () => {
+        brightnessSlider.value = brightnessSlider.valueAsNumber === 0 ? "100" : "0";
+        brightnessValue.textContent = brightnessSlider.value + "%";
+        showTarget();
+        queueDisplayUpdate("controls.setBrightness", display.id, brightnessSlider.valueAsNumber, true);
+      });
+      brightnessSlider.addEventListener("input", showTarget);
+      showTarget();
+      title.insertBefore(toggle, brightnessValue);
       row.append(title);
       if (contrastVisible) {
         brightnessValue.remove();

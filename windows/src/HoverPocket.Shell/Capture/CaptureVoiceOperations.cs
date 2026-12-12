@@ -4,7 +4,7 @@ using Windows.Graphics.Capture;
 
 namespace HoverPocket.Shell.Capture;
 
-internal sealed record CaptureSaveResult(string[] AssetIds, string? Error);
+internal sealed record CaptureSaveResult(string[] AssetIds, string? Error, string? Warning = null);
 internal sealed record VoiceRecordingState(bool Recording, bool Busy, string? RecordingId, string[] SavedAssetIds, string? Error);
 
 internal sealed partial class CaptureController

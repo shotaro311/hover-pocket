@@ -15,11 +15,13 @@ internal sealed class TimerVerifier
         {
             VerifyDefaults(root);
             VerifyLegacyDraftMigration(root);
+            VerifyNullRecovery(root);
             VerifyStateTransitions(root);
             VerifyPersistenceAndRestore(root);
             VerifyExpiredDiscard(root);
             VerifyAbsoluteTimeAndPomodoro(root);
             VerifyStopwatch(root);
+            VerifyExpirySaveRetry(root);
         }
         finally
         {
@@ -45,6 +47,23 @@ internal sealed class TimerVerifier
         }
 
         return 1;
+    }
+
+    private void VerifyNullRecovery(string root)
+    {
+        var directory = Path.Combine(root, "partial");
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "running.json"), "[null]");
+        File.WriteAllText(Path.Combine(directory, "pinned.json"), "[null]");
+        File.WriteAllText(Path.Combine(directory, "drafts.json"), """{"timer":null,"pomodoro":null}""");
+        using var store = NewStore(directory, new ManualTimerClock(DateTimeOffset.UtcNow));
+        if (store.GetSnapshot().RunningTimers.Count != 0 || store.PinnedPresets.Count != 0)
+            _failures.Add("partial recovery: invalid entries survived");
+        store.UpdateDraftTimer(TimerPreset.DefaultTimerDraft());
+        store.PinPreset(TimerPreset.DefaultTimerDraft());
+        store.Start(TimerPreset.DefaultTimerDraft());
+        if (Directory.EnumerateFiles(directory, "*.recovery").Count() != 3)
+            _failures.Add("partial recovery: original timer data missing");
     }
 
     private void VerifyLegacyDraftMigration(string root)
@@ -247,6 +266,56 @@ internal sealed class TimerVerifier
         {
             _failures.Add("alert sound: sound-enabled timer did not start the system sound loop");
         }
+    }
+
+    private void VerifyExpirySaveRetry(string root)
+    {
+        var clock = new ManualTimerClock(DateTimeOffset.UtcNow);
+        var sound = new NullTimerAlertSound();
+        var directory = Path.Combine(root, "expiry-save-retry");
+        using var store = new TimerStore(directory, clock, sound, enableScheduler: false);
+        var alerts = new List<Guid>();
+        store.AlertFired += (_, alert) => alerts.Add(alert.Id);
+        store.Start(TimerPreset.DefaultTimerDraft() with { DurationSeconds = 1, SoundEnabled = true });
+        store.Start(TimerPreset.DefaultPomodoroDraft() with { WorkDurationSeconds = 1, RestDurationSeconds = 30, SoundEnabled = true });
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var path = Path.Combine(directory, "running.json");
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            try { store.CheckExpired(); store.CheckExpired(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _failures.Add("expiry: persistence failure escaped the scheduler tick");
+                return;
+            }
+            if (alerts.Distinct().Count() != 2 || alerts.Count != 2 || sound.StartCount != 1
+                || store.GetSnapshot().ActiveAlert?.Id != alerts[0]
+                || store.StopAlert().ActiveAlert?.Id != alerts[1] || sound.StartCount != 2
+                || store.StopAlert().ActiveAlert is not null)
+                _failures.Add("expiry: simultaneous alerts must remain available in order, one sound at a time");
+        }
+
+        store.CheckExpired();
+        using var restored = NewStore(directory, clock);
+        var timer = restored.GetSnapshot().RunningTimers.SingleOrDefault();
+        if (timer is not { Phase: PomodoroPhase.Rest, CompletedWorkCycles: 1 } || alerts.Count != 2 || sound.StartCount != 2)
+            _failures.Add("expiry: retry failed to persist the phase or repeated an alert");
+
+        // With no running timers left, the scheduler must still wake to retry the save.
+        var finalDirectory = Path.Combine(root, "last-expiry-retry");
+        using var final = new TimerStore(finalDirectory, clock, new NullTimerAlertSound());
+        using var fired = new ManualResetEventSlim();
+        final.AlertFired += (_, _) => fired.Set();
+        final.Start(TimerPreset.DefaultTimerDraft() with { DurationSeconds = 1, SoundEnabled = false });
+        var finalPath = Path.Combine(finalDirectory, "running.json");
+        using (File.Open(finalPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            clock.Advance(TimeSpan.FromSeconds(2));
+            if (!fired.Wait(TimeSpan.FromSeconds(6)))
+                _failures.Add("last expiry: scheduler did not deliver the alert while locked");
+        }
+        if (!SpinWait.SpinUntil(() => File.ReadAllText(finalPath).Trim() == "[]", TimeSpan.FromSeconds(6)))
+            _failures.Add("last expiry: scheduler did not retry after removing its final timer");
     }
 
     private void VerifyStopwatch(string root)

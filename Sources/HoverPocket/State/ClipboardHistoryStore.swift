@@ -6,7 +6,9 @@ import Foundation
 final class ClipboardHistoryStore: ObservableObject {
     static let shared = ClipboardHistoryStore()
     var autoImportEnabled: () -> Bool = { false }
-    var capturesText = true
+    var capturesHistory = true
+    private var preserveOriginal = false
+    private var pendingRemovals = Set<URL>()
 
     @Published private(set) var textItems: [ClipboardTextHistoryItem] = []
     @Published private(set) var imageItems: [ClipboardImageHistoryItem] = []
@@ -82,7 +84,6 @@ final class ClipboardHistoryStore: ObservableObject {
         guard !isMonitoring else { return }
         isMonitoring = true
         lastChangeCount = NSPasteboard.general.changeCount
-        captureCurrentPasteboardIfUseful()
         timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.captureIfChanged()
@@ -104,8 +105,7 @@ final class ClipboardHistoryStore: ObservableObject {
     }
 
     func copyImage(_ item: ClipboardImageHistoryItem) {
-        let url = item.fileURL(in: storageDirectory)
-        guard let image = NSImage(contentsOf: url) else { return }
+        guard let url = fileURL(for: item), let image = NSImage(contentsOf: url) else { return }
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.writeObjects([image])
@@ -117,7 +117,7 @@ final class ClipboardHistoryStore: ObservableObject {
         textItems.removeAll { !$0.isFavorite }
         imageItems.removeAll { !$0.isFavorite }
         for item in removedImages {
-            try? fileManager.removeItem(at: item.fileURL(in: storageDirectory))
+            if let url = fileURL(for: item) { pendingRemovals.insert(url) }
         }
         save()
     }
@@ -141,12 +141,18 @@ final class ClipboardHistoryStore: ObservableObject {
 
     func deleteImage(_ item: ClipboardImageHistoryItem) {
         imageItems.removeAll { $0.id == item.id }
-        try? fileManager.removeItem(at: item.fileURL(in: storageDirectory))
+        if let url = fileURL(for: item) { pendingRemovals.insert(url) }
         save()
     }
 
-    func fileURL(for item: ClipboardImageHistoryItem) -> URL {
-        item.fileURL(in: storageDirectory)
+    func fileURL(for item: ClipboardImageHistoryItem) -> URL? {
+        guard item.fileName.lowercased() == "\(item.id.uuidString).png".lowercased(),
+              (try? storageDirectory.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false
+        else { return nil }
+        let file = item.fileURL(in: storageDirectory)
+        guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              values.isRegularFile == true, values.isSymbolicLink == false else { return nil }
+        return file
     }
 
     private func captureIfChanged() {
@@ -159,7 +165,7 @@ final class ClipboardHistoryStore: ObservableObject {
     private func captureCurrentPasteboardIfUseful(autoImport: Bool = false) {
         let pasteboard = NSPasteboard.general
 
-        if capturesText, let text = pasteboard.string(forType: .string),
+        if capturesHistory, let text = pasteboard.string(forType: .string),
            addTextIfUseful(text) {
             trimHistory()
             save()
@@ -168,7 +174,7 @@ final class ClipboardHistoryStore: ObservableObject {
         if let imageData = pasteboard.data(forType: .png)
             ?? pasteboard.data(forType: .tiff)
             ?? NSImage(pasteboard: pasteboard)?.tiffRepresentation {
-            captureImage(from: imageData, autoImport: autoImport && autoImportEnabled())
+            captureImage(from: imageData, autoImport: autoImport && autoImportEnabled(), keepHistory: capturesHistory)
         }
     }
 
@@ -187,21 +193,23 @@ final class ClipboardHistoryStore: ObservableObject {
 
     /// Converts and hashes clipboard image data off the main actor; PNG encode,
     /// SHA256 and file writes are too heavy for the 0.75s poll on the main thread.
-    private func captureImage(from imageData: Data, autoImport: Bool) {
+    private func captureImage(from imageData: Data, autoImport: Bool, keepHistory: Bool) {
         let storageDirectory = self.storageDirectory
         Task.detached(priority: .utility) { [weak self] in
             guard let bitmap = NSBitmapImageRep(data: imageData),
                   let pngData = bitmap.representation(using: .png, properties: [:])
             else { return }
             if autoImport { await MainActor.run { [weak self] in if self?.autoImportEnabled() == true { AssetLibraryRuntime.shared.importClipboardImage(pngData, enabled: { [weak self] in self?.autoImportEnabled() == true }) } } }
+            guard keepHistory else { return }
             let hash = Self.hashString(for: pngData)
-            let existingFavorite = await MainActor.run { [weak self] in
-                self?.imageItems.first(where: { $0.contentHash == hash })?.isFavorite ?? false
+            let reused = await MainActor.run { [weak self] in
+                guard let self, self.capturesHistory else { return true }
+                guard let item = self.imageItems.first(where: { $0.contentHash == hash }),
+                      self.fileURL(for: item) != nil else { return false }
+                if self.imageItems.first?.id != item.id { self.promoteImageItem(item) }
+                return true
             }
-            let alreadyKnown = await MainActor.run { [weak self] in
-                self?.imageItems.first?.contentHash == hash
-            }
-            guard !alreadyKnown else { return }
+            if reused { return }
             let id = UUID()
             let fileName = "\(id.uuidString).png"
             let fileURL = storageDirectory.appendingPathComponent(fileName, isDirectory: false)
@@ -217,12 +225,18 @@ final class ClipboardHistoryStore: ObservableObject {
                 return
             }
             await MainActor.run { [weak self] in
-                guard let self else { return }
-                let replacedItems = self.imageItems.filter { $0.contentHash == hash }
-                self.imageItems.removeAll { $0.contentHash == hash }
-                for item in replacedItems {
-                    try? self.fileManager.removeItem(at: item.fileURL(in: self.storageDirectory))
+                guard let self, self.capturesHistory else {
+                    try? FileManager.default.removeItem(at: fileURL)
+                    return
                 }
+                if let existing = self.imageItems.first(where: { $0.contentHash == hash }),
+                   self.fileURL(for: existing) != nil {
+                    try? self.fileManager.removeItem(at: fileURL)
+                    self.promoteImageItem(existing)
+                    return
+                }
+                let existingFavorite = self.imageItems.contains { $0.contentHash == hash && $0.isFavorite }
+                self.imageItems.removeAll { $0.contentHash == hash }
                 self.imageItems.insert(
                     ClipboardImageHistoryItem(
                         id: id,
@@ -261,20 +275,22 @@ final class ClipboardHistoryStore: ObservableObject {
         let removedImages = imageItems.filter { !$0.isFavorite && !retainedImageIDs.contains($0.id) }
         imageItems = imageItems.filter { $0.isFavorite || retainedImageIDs.contains($0.id) }
         for item in removedImages {
-            try? fileManager.removeItem(at: item.fileURL(in: storageDirectory))
+            if let url = fileURL(for: item) { pendingRemovals.insert(url) }
         }
     }
 
     private func load() {
+        guard fileManager.fileExists(atPath: metadataURL.path) else { return }
         guard let data = try? Data(contentsOf: metadataURL),
               let metadata = try? JSONDecoder().decode(ClipboardHistoryMetadata.self, from: data)
         else {
+            preserveOriginal = true
+            lastErrorMessage = "Clipboard history could not be loaded. The original file has been kept."
             return
         }
         textItems = metadata.textItems
-        imageItems = metadata.imageItems.filter {
-            fileManager.fileExists(atPath: $0.fileURL(in: storageDirectory).path)
-        }
+        imageItems = metadata.imageItems.filter { fileURL(for: $0) != nil }
+        if imageItems.count != metadata.imageItems.count { preserveOriginal = true }
         trimHistory()
     }
 
@@ -294,6 +310,8 @@ final class ClipboardHistoryStore: ObservableObject {
         let metadataURL = self.metadataURL
         let storageDirectory = self.storageDirectory
         let previousWrite = pendingWriteTask
+        let removals = pendingRemovals
+        pendingRemovals.removeAll()
         pendingWriteTask = Task.detached(priority: .utility) { [weak self] in
             await previousWrite?.value
             do {
@@ -301,12 +319,21 @@ final class ClipboardHistoryStore: ObservableObject {
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 let data = try encoder.encode(metadata)
+                if await MainActor.run(body: { [weak self] in self?.preserveOriginal == true }) {
+                    let backup = metadataURL.appendingPathExtension(UUID().uuidString + ".recovery")
+                    try FileManager.default.copyItem(at: metadataURL, to: backup)
+                    await MainActor.run { [weak self] in self?.preserveOriginal = false }
+                }
                 try data.write(to: metadataURL, options: .atomic)
+                for url in removals where !metadata.imageItems.contains(where: { $0.fileName == url.lastPathComponent }) {
+                    try? FileManager.default.removeItem(at: url)
+                }
                 await MainActor.run { [weak self] in
                     self?.lastErrorMessage = nil
                 }
             } catch {
                 await MainActor.run { [weak self] in
+                    self?.pendingRemovals.formUnion(removals)
                     self?.lastErrorMessage = "Clipboard history could not be saved."
                 }
             }

@@ -34,7 +34,6 @@ enum GoogleCalendarAPIError: LocalizedError {
 
 final class GoogleCalendarAPIClient: @unchecked Sendable {
     private let oauth: GoogleOAuthService
-    private let decoder = JSONDecoder()
 
     init(oauth: GoogleOAuthService) {
         self.oauth = oauth
@@ -47,15 +46,30 @@ final class GoogleCalendarAPIClient: @unchecked Sendable {
             let selectedSources = sources.filter { !$0.id.isEmpty }
 
             var allEvents: [GoogleCalendarEventOccurrence] = []
-            for source in selectedSources {
-                let events = try await fetchEvents(
-                    source: source,
-                    accessToken: accessToken,
-                    rangeStart: visibleRange.start,
-                    rangeEnd: visibleRange.end,
-                    timeZone: calendar.timeZone
+            @Sendable func read(_ index: Int) async throws -> (Int, [GoogleCalendarEventOccurrence]) {
+                let events = try await self.fetchEvents(
+                    source: selectedSources[index], accessToken: accessToken,
+                    rangeStart: visibleRange.start, rangeEnd: visibleRange.end, timeZone: calendar.timeZone
                 )
-                allEvents.append(contentsOf: events)
+                return (index, events)
+            }
+            try await withThrowingTaskGroup(of: (Int, [GoogleCalendarEventOccurrence]).self) { group in
+                var batches = Array(repeating: [GoogleCalendarEventOccurrence](), count: selectedSources.count)
+                let initial = min(3, selectedSources.count)
+                for index in 0..<initial {
+                    group.addTask { try await read(index) }
+                }
+                var next = initial
+                while let (index, events) = try await group.next() {
+                    batches[index] = events
+                    try Task.checkCancellation()
+                    if next < selectedSources.count {
+                        let nextIndex = next
+                        next += 1
+                        group.addTask { try await read(nextIndex) }
+                    }
+                }
+                allEvents = batches.flatMap { $0 }
             }
 
             return GoogleCalendarSnapshot(
@@ -86,7 +100,7 @@ final class GoogleCalendarAPIClient: @unchecked Sendable {
             let data = try await send(request)
             let resource: GoogleCalendarEventResource
             do {
-                resource = try decoder.decode(GoogleCalendarEventResource.self, from: data)
+                resource = try JSONDecoder().decode(GoogleCalendarEventResource.self, from: data)
             } catch {
                 throw GoogleCalendarAPIError.invalidResponse
             }
@@ -117,7 +131,7 @@ final class GoogleCalendarAPIClient: @unchecked Sendable {
             let data = try await send(request)
             let resource: GoogleCalendarEventResource
             do {
-                resource = try decoder.decode(GoogleCalendarEventResource.self, from: data)
+                resource = try JSONDecoder().decode(GoogleCalendarEventResource.self, from: data)
             } catch {
                 throw GoogleCalendarAPIError.invalidResponse
             }
@@ -266,7 +280,7 @@ final class GoogleCalendarAPIClient: @unchecked Sendable {
 
         let data = try await send(request)
         do {
-            return try decoder.decode(T.self, from: data)
+            return try JSONDecoder().decode(T.self, from: data)
         } catch {
             throw GoogleCalendarAPIError.invalidResponse
         }
@@ -278,7 +292,7 @@ final class GoogleCalendarAPIClient: @unchecked Sendable {
             throw GoogleCalendarAPIError.invalidResponse
         }
         guard (200..<300).contains(http.statusCode) else {
-            let apiError = try? decoder.decode(GoogleAPIErrorResponse.self, from: data)
+            let apiError = try? JSONDecoder().decode(GoogleAPIErrorResponse.self, from: data)
             if http.statusCode == 401 || apiError?.isAuthorizationExpired == true {
                 throw GoogleCalendarAPIError.authorizationExpired
             }

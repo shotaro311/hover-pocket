@@ -43,13 +43,18 @@ internal sealed class CalendarBridgeController
     {
         EnsureExternalIntegrationsEnabled();
         var month = ReadOptionalDate(parameters, "month") ?? DateTimeOffset.Now;
-        return await _store.LoadMonthAsync(month, cancellationToken);
+        var allowCache = parameters is { } args && args.TryGetProperty("allowCache", out var reuse)
+            && reuse.ValueKind == JsonValueKind.True;
+        return await _store.LoadMonthAsync(month, cancellationToken, ReadOptionalDate(parameters, "selectedDate"), allowCache);
     }
 
     private Task<object?> SelectDateAsync(JsonElement? parameters, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult<object?>(_store.SelectDate(ReadRequiredDate(parameters, "date")));
+        _store.SelectDate(ReadRequiredDate(parameters, "date"));
+        var selectionOnly = parameters is { } args && args.TryGetProperty("selectionOnly", out var only)
+            && only.ValueKind == JsonValueKind.True;
+        return Task.FromResult<object?>(selectionOnly ? new { selected = true } : _store.BuildState());
     }
 
     private Task<object?> HoverDateAsync(JsonElement? parameters, CancellationToken cancellationToken)
@@ -69,7 +74,9 @@ internal sealed class CalendarBridgeController
     {
         EnsureExternalIntegrationsEnabled();
         var draft = ReadRequiredObject<CalendarEventDraft>(parameters, "draft");
-        return await _store.CreateEventAsync(draft, cancellationToken);
+        Guid? requestId = parameters is { } args && args.TryGetProperty("requestId", out var id)
+            && id.ValueKind == JsonValueKind.String && id.TryGetGuid(out var parsed) ? parsed : null;
+        return await _store.CreateEventAsync(draft, cancellationToken, requestId);
     }
 
     private async Task<object?> UpdateEventAsync(JsonElement? parameters, CancellationToken cancellationToken)

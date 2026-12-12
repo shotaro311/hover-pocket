@@ -1,3 +1,4 @@
+using HoverPocket.Shell.Configuration;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -16,6 +17,8 @@ internal sealed class StickyNotesStore
     };
 
     private readonly List<StickyNoteItem> _notes = [];
+    private bool _preserveNotes;
+    private bool _preservePreferences;
     private StickyNotePreferences _preferences = new();
 
     public StickyNotesStore()
@@ -89,7 +92,7 @@ internal sealed class StickyNotesStore
             note.UpdatedAt = now;
             note.ArchivedAt = null;
             LastAction = null;
-            SaveNotesAtomically();
+            SaveNotes();
             return note.Clone();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -130,11 +133,18 @@ internal sealed class StickyNotesStore
             return false;
         }
 
+        var previous = (note.Title, note.Body, note.Color, note.UpdatedAt);
         note.Title = NormalizeTitle(title);
         note.Body = body;
         note.Color = color;
         note.UpdatedAt = DateTimeOffset.UtcNow;
-        SaveNotes();
+        try { SaveNotes(); }
+        catch
+        {
+            (note.Title, note.Body, note.Color, note.UpdatedAt) = previous;
+            LastErrorMessage = "Sticky notes could not be saved.";
+            throw;
+        }
         return true;
     }
 
@@ -174,7 +184,7 @@ internal sealed class StickyNotesStore
             _notes[index].ArchivedAt = now;
             _notes[index].UpdatedAt = now;
             LastAction = new StickyNoteUndoAction(StickyNoteUndoActionKind.Archived, previous, index);
-            SaveNotesAtomically();
+            SaveNotes();
             return _notes[index].Clone();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -222,7 +232,7 @@ internal sealed class StickyNotesStore
             var removed = _notes[index].Clone();
             _notes.RemoveAt(index);
             LastAction = new StickyNoteUndoAction(StickyNoteUndoActionKind.Deleted, removed, index);
-            SaveNotesAtomically();
+            SaveNotes();
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -379,103 +389,59 @@ internal sealed class StickyNotesStore
 
     private void LoadNotes()
     {
-        if (!File.Exists(NotesPath))
-        {
-            _notes.Clear();
-            return;
-        }
-
         try
         {
             var json = File.ReadAllText(NotesPath);
-            var notes = JsonSerializer.Deserialize<List<StickyNoteItem>>(json, JsonOptions) ?? [];
+            var notes = JsonSerializer.Deserialize<List<StickyNoteItem>>(json, JsonOptions) ?? throw new JsonException();
             _notes.Clear();
             _notes.AddRange(Normalize(notes));
-            LastErrorMessage = null;
+            _preserveNotes = notes.Any(note => note is null);
+            LastErrorMessage = _preserveNotes ? "一部の付箋を読み込めません。元のファイルを保護しています。" : null;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             _notes.Clear();
             LastAction = null;
-            LastErrorMessage = "Sticky notes could not be loaded. Defaults were restored.";
-            TrySaveNotes();
+            LastErrorMessage = "Sticky notes could not be loaded. The original file has been kept.";
+            _preserveNotes = true;
         }
     }
 
     private void LoadPreferences()
     {
-        if (!File.Exists(PreferencesPath))
-        {
-            _preferences = new StickyNotePreferences();
-            return;
-        }
-
         try
         {
             var json = File.ReadAllText(PreferencesPath);
-            _preferences = Normalize(JsonSerializer.Deserialize<StickyNotePreferences>(json, JsonOptions));
+            _preferences = JsonSerializer.Deserialize<StickyNotePreferences>(json, JsonOptions) ?? throw new JsonException();
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return;
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             _preferences = new StickyNotePreferences();
-            LastErrorMessage ??= "Sticky note settings could not be loaded. Defaults were restored.";
-            TrySavePreferences();
+            LastErrorMessage ??= "Sticky note settings could not be loaded. The original file has been kept.";
+            _preservePreferences = true;
         }
     }
 
     private void SaveNotes()
     {
         EnsureDirectory();
-        File.WriteAllText(NotesPath, JsonSerializer.Serialize(_notes, JsonOptions));
+        RecoverableJsonFile.Write(NotesPath, _notes, JsonOptions, ref _preserveNotes);
         LastErrorMessage = null;
-    }
-
-    private void SaveNotesAtomically()
-    {
-        EnsureDirectory();
-        var temporaryPath = $"{NotesPath}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(_notes, JsonOptions));
-            File.Move(temporaryPath, NotesPath, overwrite: true);
-            LastErrorMessage = null;
-        }
-        finally
-        {
-            if (File.Exists(temporaryPath))
-            {
-                File.Delete(temporaryPath);
-            }
-        }
     }
 
     private void SavePreferences()
     {
         EnsureDirectory();
-        File.WriteAllText(PreferencesPath, JsonSerializer.Serialize(_preferences, JsonOptions));
+        RecoverableJsonFile.Write(PreferencesPath, _preferences, JsonOptions, ref _preservePreferences);
         LastErrorMessage = null;
-    }
-
-    private void TrySaveNotes()
-    {
-        try
-        {
-            SaveNotes();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
-
-    private void TrySavePreferences()
-    {
-        try
-        {
-            SavePreferences();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
     }
 
     private double NextSortIndexForNewNote()
@@ -501,8 +467,10 @@ internal sealed class StickyNotesStore
 
     private static IEnumerable<StickyNoteItem> Normalize(IEnumerable<StickyNoteItem> notes)
     {
-        foreach (var note in notes.Where(note => note.Id != Guid.Empty))
+        foreach (var note in notes)
         {
+            if (note is null) continue;
+            if (note.Id == Guid.Empty) continue;
             note.Title = note.StableKey is null
                 ? NormalizeTitle(note.Title)
                 : NormalizeCapabilityTitle(note.Title);
@@ -534,11 +502,6 @@ internal sealed class StickyNotesStore
     private static string NormalizeCapabilityTitle(string? title)
     {
         return string.Concat((title ?? string.Empty).EnumerateRunes().Take(120).Select(rune => rune.ToString()));
-    }
-
-    private static StickyNotePreferences Normalize(StickyNotePreferences? preferences)
-    {
-        return preferences ?? new StickyNotePreferences();
     }
 
     private static void CopyFrom(StickyNoteItem target, StickyNoteItem source)

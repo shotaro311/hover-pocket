@@ -20,6 +20,8 @@ internal sealed class UserSettingsStore
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
+    private bool _preserveUnreadableSettings;
+
     public UserSettingsStore()
         : this(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -57,63 +59,47 @@ internal sealed class UserSettingsStore
         IReadOnlyList<string> providerIds,
         bool preserveGeneratedProviders)
     {
-        UserSettings? loaded = null;
-        if (File.Exists(SettingsPath))
+        try
         {
+            var json = File.ReadAllText(SettingsPath);
+            var loaded = JsonSerializer.Deserialize<UserSettings>(json, JsonOptions);
+            if (loaded?.ProviderOrder is null || loaded.ProviderVisibility is null)
+                throw new JsonException("Invalid settings document.");
+            var ids = preserveGeneratedProviders ? BootstrapProviderIds(loaded, providerIds) : providerIds;
+            var normalized = Normalize(loaded, ids);
+            _preserveUnreadableSettings = false;
+            return normalized;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            var defaults = CreateDefault(providerIds);
+            _preserveUnreadableSettings = false;
             try
             {
-                var json = File.ReadAllText(SettingsPath);
-                loaded = JsonSerializer.Deserialize<UserSettings>(json, JsonOptions);
+                Directory.CreateDirectory(RootDirectory);
+                RecoverableJsonFile.Write(SettingsPath, defaults, JsonOptions, ref _preserveUnreadableSettings, overwrite: false);
+                return defaults;
             }
-            catch (JsonException)
+            catch (Exception writeError) when (writeError is IOException or UnauthorizedAccessException)
             {
-                loaded = null;
-            }
-            catch (IOException)
-            {
-                loaded = null;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                loaded = null;
+                defaults.ClipboardPrivateMode = true;
+                _preserveUnreadableSettings = File.Exists(SettingsPath);
+                return defaults;
             }
         }
-
-        var normalizationIds = preserveGeneratedProviders
-            ? BootstrapProviderIds(loaded, providerIds)
-            : providerIds;
-        var normalized = Normalize(loaded ?? CreateDefault(providerIds), normalizationIds);
-        if (loaded is null)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            TrySave(normalized);
+            _preserveUnreadableSettings = true;
+            var fallback = CreateDefault(providerIds);
+            fallback.ClipboardPrivateMode = true;
+            return fallback;
         }
-
-        return normalized;
     }
 
     public void Save(UserSettings settings)
     {
         Directory.CreateDirectory(RootDirectory);
-        var json = JsonSerializer.Serialize(settings, JsonOptions);
-        var temporaryPath = $"{SettingsPath}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            File.WriteAllText(temporaryPath, json);
-            File.Move(temporaryPath, SettingsPath, overwrite: true);
-        }
-        finally
-        {
-            try
-            {
-                if (File.Exists(temporaryPath))
-                {
-                    File.Delete(temporaryPath);
-                }
-            }
-            catch
-            {
-            }
-        }
+        RecoverableJsonFile.Write(SettingsPath, settings, JsonOptions, ref _preserveUnreadableSettings);
     }
 
     private static List<string> NormalizeAiUsageOrder(List<string> order) => order
@@ -121,20 +107,6 @@ internal sealed class UserSettingsStore
         .Concat(Providers.AiUsage.AiUsageServiceIds.All)
         .Distinct(StringComparer.Ordinal)
         .ToList();
-
-    private void TrySave(UserSettings settings)
-    {
-        try
-        {
-            Save(settings);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
 
     public UserSettings ReloadOrDefault(IReadOnlyList<string> providerIds)
     {

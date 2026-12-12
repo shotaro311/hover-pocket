@@ -239,14 +239,16 @@ function renderHeader() {
         : tx("非表示", "Provider hidden");
   header.append(
     element("div", { className: "clipboard-status" }, status),
-    element("div", { className: "clipboard-count" }, `${tx("文字", "Text")} ${textItems.length}/${clipboardState.textLimit}`),
-    element("div", { className: "clipboard-count" }, `${tx("画像", "Images")} ${imageItems.length}/${clipboardState.imageLimit}`),
+    element("div", { className: "clipboard-count" }, `${tx("文字", "Text")} ${textItems.filter(item => !item.favorite).length}/${clipboardState.textLimit}`),
+    element("div", { className: "clipboard-count" }, `${tx("画像", "Images")} ${imageItems.filter(item => !item.favorite).length}/${clipboardState.imageLimit}`),
     element("div", { className: "clipboard-count" }, `★ ${favoriteCount}`),
     element("div", { className: "clipboard-spacer" }),
     renderTextButton(clipboardState.privateMode ? tx("再開", "Resume") : tx("プライベート", "Private"), () => {
       void updateState("clipboard.setPrivateMode", { enabled: !clipboardState.privateMode });
     }, clipboardState.privateMode ? "is-active" : ""),
     renderIconButton(trashIcon(), tx("お気に入り以外の履歴を消去", "Clear non-favorite history"), () => {
+      const count = textItems.length + imageItems.length - favoriteCount;
+      if (count <= 0 || !confirm(tx(`お気に入り以外の履歴を${count}件消去しますか？`, `Clear ${count} non-favorite items?`))) return;
       activePreview = null;
       void updateState("clipboard.clear");
     }, "is-danger")
@@ -359,6 +361,7 @@ function renderTextItem(item) {
   });
   row.addEventListener("click", () => togglePreview("text", item.id));
   row.addEventListener("keydown", (event) => {
+    if (event.target !== row || event.isComposing) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       togglePreview("text", item.id);
@@ -384,6 +387,7 @@ function renderImageItem(item) {
   });
   tile.addEventListener("click", () => togglePreview("image", item.id));
   tile.addEventListener("keydown", (event) => {
+    if (event.target !== tile || event.isComposing) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       togglePreview("image", item.id);

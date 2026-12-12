@@ -26,6 +26,7 @@ struct ClipboardHistoryView: View {
     let onExternalDragStarted: @MainActor () -> Void
 
     @ObservedObject private var store = ClipboardHistoryStore.shared
+    @State private var confirmingClear = false
     @State private var selectedTab: ClipboardHistoryTab = .all
     @State private var expandedItem: ClipboardExpandedItem?
 
@@ -68,13 +69,23 @@ struct ClipboardHistoryView: View {
             }
 
             Button {
-                store.clear()
+                confirmingClear = true
             } label: {
                 Image(systemName: "trash")
             }
             .buttonStyle(IconButtonStyle(selected: false))
             .disabled(store.nonFavoriteItemCount == 0)
             .help(text(.clipboardClearHistory))
+            .confirmationDialog(
+                settings.appLanguage == .japanese
+                    ? "お気に入り以外の履歴を\(store.nonFavoriteItemCount)件消去しますか？"
+                    : "Clear \(store.nonFavoriteItemCount) non-favorite items?",
+                isPresented: $confirmingClear,
+                titleVisibility: .visible
+            ) {
+                Button(text(.delete), role: .destructive) { store.clear() }
+                Button(text(.cancel), role: .cancel) {}
+            }
         }
     }
 
@@ -290,7 +301,7 @@ struct ClipboardHistoryView: View {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(Color.white.opacity(0.05))
 
-                if let image = NSImage(contentsOf: fileURL) {
+                if let fileURL, let image = NSImage(contentsOf: fileURL) {
                     Image(nsImage: image)
                         .resizable()
                         .scaledToFit()
@@ -345,8 +356,9 @@ struct ClipboardHistoryView: View {
                 .stroke(item.isFavorite ? Color.yellow.opacity(0.22) : Color.white.opacity(0.055), lineWidth: 1)
         )
         .onDrag {
+            guard let url = store.fileURL(for: item) else { return NSItemProvider() }
             onExternalDragStarted()
-            return imageDragProvider(fileURL: fileURL)
+            return imageDragProvider(fileURL: url)
         }
         .help(text(.clipboardDragImage))
     }
@@ -426,7 +438,7 @@ struct ClipboardHistoryView: View {
             .scrollIndicators(.visible)
         case .image(let imageItem):
             let fileURL = store.fileURL(for: imageItem)
-            if let image = NSImage(contentsOf: fileURL) {
+            if let fileURL, let image = NSImage(contentsOf: fileURL) {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()

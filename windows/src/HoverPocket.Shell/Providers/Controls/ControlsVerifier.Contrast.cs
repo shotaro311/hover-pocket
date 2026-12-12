@@ -328,9 +328,15 @@ internal sealed partial class ControlsVerifier
 
         var lastWrite = Display(await first, main.Id);
         var lastRead = Display(await service.ReadAsync(CancellationToken.None), main.Id);
-        CheckContrast(lastWrite is { Value: 61, WriteVerified: true }
-            && lastRead?.Value == platform.Main.Value && platform.Main.Value == 61,
-            "the earlier request's later completion did not match the final hardware value");
+        CheckContrast(lastWrite?.Value == 77 && lastRead?.Value == 77 && platform.Main.Value == 77,
+            "a superseded brightness request overwrote the latest selection or the cached readback");
+        foreach (var level in new[] { 0, 100, 0 })
+        {
+            var snapshot = await service.SetBrightnessAsync(main.Id, level, CancellationToken.None);
+            var display = Display(snapshot, main.Id);
+            CheckContrast(display?.Value == level && display.WriteVerified == true && platform.Main.Value == level,
+                "brightness endpoint was not applied and verified");
+        }
     }
 
     private async Task VerifyContrastHardwareRestorationAsync()

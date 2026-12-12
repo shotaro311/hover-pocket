@@ -18,6 +18,10 @@ export function renderCalculatorProvider(context) {
       <button class="hp-calc-tool hp-calc-history-toggle" type="button" data-toggle-history aria-label="${tx(context.state, "履歴サイドバーを表示または非表示", "Show or hide history sidebar")}" title="${tx(context.state, "履歴サイドバーを表示または非表示", "Show or hide history sidebar")}" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"/><path d="M9 4v16"/></svg>
       </button>
+      <div class="hp-calc-actions">
+        <button class="hp-calc-tool" type="button" data-input="BS" aria-label="${tx(context.state, "1文字削除", "Backspace")}">⌫</button>
+        <button class="hp-calc-tool" type="button" data-copy aria-label="${tx(context.state, "結果をコピー", "Copy")}" title="${tx(context.state, "結果をコピー", "Copy")}">⧉</button>
+      </div>
     </div>
     <div class="hp-calc-layout">
       <aside class="hp-calc-history-sidebar" data-history-sidebar hidden>
@@ -32,10 +36,6 @@ export function renderCalculatorProvider(context) {
       </aside>
       <div class="hp-calc-main">
         <div class="hp-calc-display">
-          <div class="hp-calc-actions">
-            <button class="hp-calc-tool" type="button" data-input="BS" aria-label="${tx(context.state, "1文字削除", "Backspace")}">⌫</button>
-            <button class="hp-calc-tool" type="button" data-copy aria-label="${tx(context.state, "結果をコピー", "Copy")}" title="${tx(context.state, "結果をコピー", "Copy")}">⧉</button>
-          </div>
           <output class="hp-calc-expression" data-expression></output>
           <output class="hp-calc-output" data-display>0</output>
         </div>

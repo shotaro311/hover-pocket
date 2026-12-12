@@ -211,8 +211,8 @@ function createProviderIconButton(providerId) {
   button.type = "button";
   button.draggable = true;
   button.dataset.providerId = providerId;
-  button.addEventListener("click", () => {
-    if (!suppressProviderSelection && currentState?.settings?.switchingMode !== "hover") {
+  button.addEventListener("click", (event) => {
+    if (!suppressProviderSelection && (event.detail === 0 || currentState?.settings?.switchingMode !== "hover")) {
       queueProviderSelection(button.dataset.providerId);
     }
   });
@@ -294,7 +294,7 @@ async function persistProviderIconOrder() {
 }
 
 function queueProviderSelection(providerId) {
-  if (!providerId || currentState?.selectedProvider?.id === providerId) {
+  if (!providerId || (!providerSelectionTask && currentState?.selectedProvider?.id === providerId)) {
     return;
   }
 
@@ -1512,14 +1512,18 @@ window.__hoverPocketVerify = {
               && bounds.bottom <= contentBottom + 1
               && [...section.querySelectorAll("button,input")].every(control => {
                 const controlBounds = control.getBoundingClientRect();
+                if (!control.getClientRects().length && control.closest(".hp-media.is-unavailable")) return true;
                 return controlBounds.top >= bounds.top - 1 && controlBounds.bottom <= bounds.bottom + 1;
               });
           });
         const mediaButtons = [...controlsRoot.querySelectorAll(".hp-media-commands button")];
-        controlsHitAreasOk = mediaButtons.length >= 6 && mediaButtons.every((button) => {
-          const bounds = button.getBoundingClientRect();
-          return bounds.width >= 32 && bounds.height >= 32;
-        });
+        const inactive = controlsRoot.querySelector(".hp-media.is-unavailable");
+        controlsHitAreasOk = inactive
+          ? inactive.getBoundingClientRect().height >= 20 && mediaButtons.every(button => !button.getClientRects().length)
+          : mediaButtons.length >= 6 && mediaButtons.every((button) => {
+            const bounds = button.getBoundingClientRect();
+            return bounds.width >= 32 && bounds.height >= 32;
+          });
         controlsMediaActionsOk = Boolean(
           (controlsRoot.querySelector("[data-open-media-source]") || controlsRoot.querySelector(".hp-media.is-unavailable"))
           && controlsRoot.querySelector("[data-rate-decrease]")
@@ -1605,7 +1609,8 @@ window.__hoverPocketVerify = {
         && dayCells.every((cell) => cell.querySelectorAll(".hp-calendar-event-dots i").length <= 3)
         && !calendarRoot.querySelector(".hp-calendar-event-count"),
       );
-      calendarEditorStableOk = Boolean(await calendarRoot?.__verifyEditorStability?.());
+      const { verifyCalendarInteractions } = await import("../providers/calendar/calendar.verify.js");
+      calendarEditorStableOk = Boolean(await calendarRoot?.__verifyEditorStability?.()) && await verifyCalendarInteractions();
     }
     const timerProvider = state.providers.find((provider) => provider.id === "timer");
     let timerLayoutOk = false;

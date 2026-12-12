@@ -209,7 +209,7 @@ internal sealed class MonitorBrightnessService : IMonitorBrightnessService, IDis
             sequence = sequences.AddOrUpdate(displayId, 1, (_, previous) => previous + 1);
         }
 
-        var operation = Task.Run(() => WriteDdc(feature, displayId, normalized), CancellationToken.None);
+        var operation = Task.Run(() => WriteDdc(feature, displayId, normalized, sequence: sequence), CancellationToken.None);
         WriteResult result;
         try
         {
@@ -235,7 +235,7 @@ internal sealed class MonitorBrightnessService : IMonitorBrightnessService, IDis
         {
             lock (_readSync)
             {
-                if (_disposed || (notify && sequences[displayId] != sequence))
+                if (_disposed || !sequences.TryGetValue(displayId, out var latest) || latest != sequence)
                 {
                     return _lastSnapshot ?? ComposeCached();
                 }
@@ -757,7 +757,7 @@ internal sealed class MonitorBrightnessService : IMonitorBrightnessService, IDis
     }
 
     private WriteResult WriteDdc(
-        DdcFeature feature, string displayId, int normalized, uint? rawValue = null, TimeSpan? gateTimeout = null)
+        DdcFeature feature, string displayId, int normalized, uint? rawValue = null, TimeSpan? gateTimeout = null, long? sequence = null)
     {
         Interlocked.Increment(ref _activeWrites);
         try
@@ -829,6 +829,10 @@ internal sealed class MonitorBrightnessService : IMonitorBrightnessService, IDis
                     _ = Reopen(endpoint, gate, feature);
                 }
 
+                // Requests may reach the hardware gate in a different order than the UI issued them.
+                var sequences = feature == DdcFeature.Contrast ? _contrastWriteSequences : _writeSequences;
+                if (sequence.HasValue && (!sequences.TryGetValue(displayId, out var latest) || latest != sequence))
+                    return WriteResult.Skipped;
                 var accepted = TrySetSetting(endpoint, gate, feature, normalized, rawValue);
                 if (feature == DdcFeature.Contrast && !_contrastVisible && !accepted)
                 {

@@ -128,7 +128,7 @@ private struct ProviderIconButton: View {
 
     var body: some View {
         Button {
-            selectIfClickMode()
+            if !isSelected && !isDragging { onSelect() }
         } label: {
             Image(systemName: manifest.symbolName)
         }
@@ -161,11 +161,6 @@ private struct ProviderIconButton: View {
             }
             .disabled(!canMoveRight)
         }
-    }
-
-    private func selectIfClickMode() {
-        guard switchingMode == .click else { return }
-        onSelect()
     }
 
     private func selectIfHoverMode() {

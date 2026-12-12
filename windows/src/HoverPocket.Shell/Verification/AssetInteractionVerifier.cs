@@ -39,6 +39,8 @@ internal static class AssetInteractionVerifier
         {
             foreach (var selector in new[] { ".assets-format", ".assets-sort-by" })
             {
+                await ClickSurfaceAsync(web, web.CoreWebView2, ".assets-filter-toggle");
+                await UntilAsync(async () => await web.ExecuteScriptAsync("!!document.querySelector('.assets-filter-dialog[open]')") == "true");
                 await ClickSurfaceAsync(web, web.CoreWebView2, selector);
                 await Task.Delay(180);
                 if (Interop.NativeMethods.TryGetWindowRect(controller.Panel.Hwnd, out var popupBounds))
@@ -47,6 +49,7 @@ internal static class AssetInteractionVerifier
                     await CaptureFiles.WritePngAsync(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(dropdownLog))!, selector[1..] + "-popup.png"), snapshot);
                 }
                 KeyEvent(0x1B, 0, 0, 0); KeyEvent(0x1B, 0, 0x0002, 0); await Task.Delay(100);
+                await web.ExecuteScriptAsync("document.querySelector('.assets-filter-dialog[open]')?.close()");
             }
         }
         await ClickSurfaceAsync(web, web.CoreWebView2, $"[data-asset-id='{imageId}'] .assets-card-favorite");

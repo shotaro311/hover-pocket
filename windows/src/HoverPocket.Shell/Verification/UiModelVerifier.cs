@@ -39,6 +39,7 @@ internal sealed class UiModelVerifier
     private void VerifySettingsRoundTrip(ProviderRegistry registry, UserSettingsStore store)
     {
         var settings = store.Load(registry.ProviderIds);
+        settings.ChatFolded = true;
         settings.PanelSize = PanelSize.Large;
         settings.DisplayPlacement = DisplayPlacement.All;
         settings.TextSize = PanelTextSize.Large;
@@ -54,7 +55,7 @@ internal sealed class UiModelVerifier
         store.Save(settings);
 
         var reloaded = store.ReloadOrDefault(registry.ProviderIds);
-        if (reloaded.PanelSize != PanelSize.Large
+        if (!reloaded.Clone().ChatFolded || reloaded.PanelSize != PanelSize.Large
             || reloaded.DisplayPlacement != DisplayPlacement.All
             || reloaded.TextSize != PanelTextSize.Large
             || reloaded.SwitchingMode != ProviderSwitchingMode.Hover

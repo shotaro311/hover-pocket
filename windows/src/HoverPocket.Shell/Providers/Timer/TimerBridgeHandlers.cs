@@ -88,6 +88,7 @@ internal sealed class TimerBridgeHandlers : IDisposable
     private void OnAlertFired(object? sender, TimerAlert alert)
     {
         _ = sender;
+        if (_store.GetSnapshot().ActiveAlert?.Id != alert.Id || _lastAlertId == alert.Id) return;
         _lastAlertId = alert.Id;
         AlertFired?.Invoke(this, alert);
         AlertChanged?.Invoke(this, alert);
@@ -99,6 +100,7 @@ internal sealed class TimerBridgeHandlers : IDisposable
         if (activeAlertId != _lastAlertId)
         {
             _lastAlertId = activeAlertId;
+            if (snapshot.ActiveAlert is { } next) AlertFired?.Invoke(this, next);
             AlertChanged?.Invoke(this, snapshot.ActiveAlert);
         }
 

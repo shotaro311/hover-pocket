@@ -25,7 +25,7 @@ export function renderAssetsProvider({ container, request, state }) {
       <button class="assets-icon-button" data-action="sidebar" title="分類を表示" aria-label="分類を表示">${icon("menu")}</button>
       <label class="assets-search-field">${icon("search")}<input class="assets-search" type="search" placeholder="素材の名前・タグを検索" aria-label="素材を検索"></label>
       <div class="assets-toolbar-actions">
-        <button data-action="add" title="ファイルを取り込む">${icon("add")}<span>ファイル</span></button>
+        <button data-action="add" aria-label="ファイルを取り込む" title="ファイルを取り込む">${icon("add")}<span>ファイル</span></button>
         <button class="assets-icon-button" data-action="clipboard" title="コピーした画像・ファイルを保存" aria-label="コピーした画像・ファイルを保存">${icon("paste")}</button>
         <span class="assets-toolbar-divider"></span>
         <button class="assets-icon-button assets-capture-button" data-action="screenshot" title="スクリーンショットを撮影" aria-label="スクリーンショットを撮影">${icon("camera")}</button>
@@ -52,7 +52,54 @@ export function renderAssetsProvider({ container, request, state }) {
   const contextMenu = find(".assets-context-menu");
   find(".assets-trash-selection").onclick = () => { if (query.view !== "trash" && !preview) void update("trash"); };
   const queryState = document.createElement("div"); queryState.className = "assets-query-state"; queryState.hidden = true; queryState.setAttribute("role", "status"); find(".assets-main").append(queryState);
-  const clearFilters = document.createElement("button"); clearFilters.dataset.action = "clearFilters"; clearFilters.textContent = english ? "Clear filters" : "絞り込みを解除"; clearFilters.hidden = true; find(".assets-toolbar-filters").append(clearFilters);
+  const clearFilters = document.createElement("button");
+  clearFilters.dataset.action = "clearFilters";
+  clearFilters.title = english ? "Clear search and filters" : "検索と絞り込みを解除";
+  clearFilters.setAttribute("aria-label", clearFilters.title);
+  clearFilters.hidden = true;
+  const toolbarFilters = find(".assets-toolbar-filters");
+  const filterButton = document.createElement("button");
+  const filterDialog = document.createElement("dialog");
+  const dateButton = find(".assets-more-filters");
+  if (organizer) {
+    clearFilters.textContent = english ? "Clear filters" : "絞り込みを解除";
+    toolbarFilters.append(clearFilters);
+  } else {
+    clearFilters.textContent = "×";
+    find(".assets-search-field").after(clearFilters);
+    const title = english ? "Filters and display" : "絞り込みと表示";
+    filterButton.className = "assets-filter-toggle";
+    filterButton.setAttribute("aria-haspopup", "dialog");
+    filterButton.innerHTML = icon("filter") + "<span></span><b hidden></b>";
+    filterButton.querySelector("span").textContent = english ? "Filters" : "絞り込み";
+    filterDialog.className = "assets-filter-dialog";
+    filterDialog.setAttribute("aria-label", title);
+    const header = document.createElement("header");
+    const closeButton = document.createElement("button");
+    closeButton.textContent = "×";
+    closeButton.setAttribute("aria-label", english ? "Close" : "閉じる");
+    closeButton.onclick = () => filterDialog.close();
+    header.append(title, closeButton);
+    toolbarFilters.before(filterButton, filterDialog);
+    filterDialog.append(header, toolbarFilters);
+    for (const [selector, label] of [
+      [".assets-format", english ? "File type" : "ファイル形式"],
+      [".assets-sort-controls", english ? "Sort by" : "並び順"],
+      [".assets-more-filters", english ? "Date added" : "取り込み日"],
+      [".assets-thumbnail-control", english ? "Thumbnail size" : "表示サイズ"],
+    ]) {
+      const caption = document.createElement("span");
+      caption.textContent = label;
+      find(selector).before(caption);
+    }
+    filterButton.onclick = () => filterDialog.showModal();
+    filterDialog.addEventListener("click", event => {
+      if (event.target !== filterDialog) return;
+      const rect = filterDialog.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top || event.clientY > rect.bottom) filterDialog.close();
+    });
+  }
   const hasFilters = () => !!(query.text?.trim() || query.kind || query.extension != null || query.createdAfter || query.createdBefore || query.folderId || query.tagId || query.folderIds?.length || query.tagIds?.length);
   function clearQueryFilters() {
     clearTimeout(queryTimer);
@@ -117,13 +164,25 @@ export function renderAssetsProvider({ container, request, state }) {
     find(".assets-sort-by").value = query.sortBy || "created";
     const descending = query.descending !== false, direction = find(".assets-sort-direction");
     direction.textContent = (descending ? "↓ " : "↑ ") + t(descending ? "降順" : "昇順"); direction.title = t(descending ? "昇順に切り替え" : "降順に切り替え"); direction.setAttribute("aria-label", direction.title);
-    find(".assets-more-filters").classList.toggle("is-active", !!(query.createdAfter || query.createdBefore));
+    const dateFilter = !!(query.createdAfter || query.createdBefore);
+    dateButton.classList.toggle("is-active", dateFilter);
+    if (!organizer) {
+      const count = [selected, dateFilter, query.folderId || query.folderIds?.length, query.tagId || query.tagIds?.length].filter(Boolean).length;
+      const badge = filterButton.querySelector("b");
+      badge.textContent = String(count);
+      badge.hidden = count === 0;
+      filterButton.classList.toggle("is-active", count > 0);
+      filterButton.title = english ? `Filters and display (${count} active)` : `絞り込みと表示（条件${count}件）`;
+      filterButton.setAttribute("aria-label", filterButton.title);
+      dateButton.textContent = dateFilter ? (english ? "Edit date range…" : "期間を変更…") : (english ? "Any date" : "すべての期間");
+      dateButton.setAttribute("aria-label", dateButton.textContent);
+    }
     clearFilters.hidden = !hasFilters();
   }
   renderToolbar();
   input.addEventListener("compositionstart", () => { composing = true; clearTimeout(queryTimer); });
   input.addEventListener("compositionend", () => { composing = false; query.text = input.value; resetQuery(); });
-  input.addEventListener("input", () => { if (composing) return; clearTimeout(queryTimer); queryTimer = setTimeout(() => { query.text = input.value; resetQuery(); }, 150); });
+  input.addEventListener("input", () => { if (composing) return; clearTimeout(queryTimer); if (query.text === input.value) return; queryTimer = setTimeout(() => { query.text = input.value; resetQuery(); }, 150); });
   input.addEventListener("keydown", event => { if (event.key === "Enter" && !event.isComposing) { clearTimeout(queryTimer); query.text = input.value; resetQuery(); } });
   let columns = 3, rowsInWindow = 7, startRow = 0;
   function resetQuery() { query.version = 2; renderToolbar(); finishMarquee(); ++selectionRevision; anchor = null; scroll.scrollTop = 0; query.offset = 0; void refresh(); }
@@ -139,6 +198,7 @@ export function renderAssetsProvider({ container, request, state }) {
     const matches = await Promise.all([...selection].filter(id => !visibleIds.has(id)).map(async id =>
       [id, await run("assets.matches", { id, query: filter })]));
     if (disposed || current !== generation) return;
+    // Never include an unverified, off-screen item in a destructive action.
     for (const [id, match] of matches) if (!match?.matches) selection.delete(id);
     if (anchor && !selection.has(anchor)) anchor = null;
     const previous = selectedAsset;
@@ -193,6 +253,7 @@ export function renderAssetsProvider({ container, request, state }) {
     details.append(button("分類を追加", classify), button("OSで開く", () => run("assets.copy", {id:selectedAsset.id, mode:"open"})), button("元に戻す", () => undo()));
   }
   function filters() {
+    if (filterDialog.open) filterDialog.close();
     const dialog = document.createElement("dialog"); dialog.className = "assets-dialog";
     const heading = document.createElement("h3"); heading.textContent = t("検索条件"); dialog.append(heading);
     const from = document.createElement("input"), to = document.createElement("input"); from.type=to.type="date";
@@ -246,7 +307,11 @@ export function renderAssetsProvider({ container, request, state }) {
         while (attemptedThumbs.size > 500) attemptedThumbs.delete(attemptedThumbs.values().next().value);
         // The visible window bounds the number of requests and decoded images.
         void run("assets.thumbnail", { id: asset.id }).then(frame => {
-          pendingThumbs.delete(asset.id); if (disposed || !frame) return;
+          pendingThumbs.delete(asset.id);
+          if (disposed) return;
+          // Only an explicit unsupported preview is worth remembering across scrolls.
+          if (!frame || frame.dataUrl || typeof frame.textContent === "string") attemptedThumbs.delete(asset.id);
+          if (!frame) return;
           if (typeof frame.textContent === "string") {
             excerpts.set(asset.id, frame.textContent); while (excerpts.size > 150) excerpts.delete(excerpts.keys().next().value);
             const visible = Array.from(grid.children).find(el => el.dataset.assetId === asset.id); if (visible) showExcerpt(visible, frame.textContent);
@@ -629,8 +694,19 @@ export function renderAssetsProvider({ container, request, state }) {
     else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") { event.preventDefault(); void undo(); }
     else if (event.key === " " && selectedAsset && !preview) { event.preventDefault(); void openPreview(selectedAsset); }
     else if (event.key.startsWith("Arrow") && !preview && page?.items.length) {
-      event.preventDefault(); const current = Math.max(0, page.items.findIndex(a => a.id === selectedAsset?.id));
-      const delta = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: columns, ArrowUp: -columns }[event.key]; select(page.items[Math.max(0, Math.min(page.items.length - 1, current + delta))], event);
+      event.preventDefault();
+      if (!selectionReady) return;
+      const current = page.items.findIndex(a => a.id === selectedAsset?.id);
+      const delta = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: columns, ArrowUp: -columns }[event.key];
+      const index = current < 0 ? 0 : Math.max(0, Math.min(page.items.length - 1, current + delta));
+      const target = page.items[index];
+      void select(target, event).then(() => {
+        if (disposed || selectedAsset?.id !== target.id) return;
+        const height = thumbnailSize + 28;
+        const top = Math.floor((query.offset + index) / columns) * height;
+        if (top < scroll.scrollTop) scroll.scrollTop = top;
+        else if (top + height > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = top + height - scroll.clientHeight;
+      });
     }
   };
   document.addEventListener("keydown", keydown);
@@ -658,12 +734,16 @@ export function renderAssetsProvider({ container, request, state }) {
   const unsubscribers = [on("assets.dragMoved", moveDrag), on("assets.dragTargetHover", payload => highlightDropTarget(payload.dropTarget)), on("assets.trashHover", payload => trashDrop.classList.toggle("is-targeted", !!payload.hovered)), on("assets.dragPreparing", () => report(english ? "Preparing files for drag… You can release the mouse while waiting." : "外へ渡すファイルを準備しています。大きい素材はマウスを離して待てます。")), on("assets.dragReady", () => report(english ? "Ready. Drag the same selection again." : "準備できました。同じ素材をもう一度ドラッグしてください。")), on("assets.dropUnsupported", payload => report(payload.message)), on("assets.changed", () => { clearTimeout(eventTimer); eventTimer = setTimeout(() => { if (!preview && !dragging && !document.hidden) void refresh(); }, 150); }), on("assets.importChanged",showImportProgress), on("assets.restoreAvailable", result=>{
     root.querySelector(".assets-restore-available")?.remove();
     const control = button(english ? `Restore ${result.ids.length} from trash` : `ゴミ箱の素材を復元（${result.ids.length}件）`,async()=>{const restored=await run("assets.update",{ids:result.ids,operation:"restore"});if(restored?.ok){control.remove();await refresh();}}); control.className="assets-restore-available";find(".assets-toolbar").append(control);
-  }), on("panel.closed", () => { closeContextMenu(); if (preview) resetPreviewUi(); finishMarquee(); void run("assets.visibility", {visible:false}); }), on("panel.opened", () => { void run("assets.visibility", {visible:true}).then(refresh); }), on("assets.fullscreenChanged", payload => { if (preview) showFullscreen(!!payload.fullscreen); }), on("assets.previewEnded", () => { if (preview) { resetPreviewUi(); void run("panel.endTextInput", {dialog: !!document.querySelector("dialog[open]")}); void run("assets.visibility",{visible:!document.hidden}).then(()=>renderGrid()); } })];
+  }), on("panel.closed", () => { closeContextMenu(); if (filterDialog.open) filterDialog.close(); if (preview) resetPreviewUi(); finishMarquee(); void run("assets.visibility", {visible:false}); }), on("panel.opened", () => {
+    void run("assets.visibility", {visible:true});
+    // The Windows shell also calls lifecycle.refresh on open. Standalone panes do not.
+    if (mac || state?.organizer) void refresh();
+  }), on("assets.fullscreenChanged", payload => { if (preview) showFullscreen(!!payload.fullscreen); }), on("assets.previewEnded", () => { if (preview) { resetPreviewUi(); void run("panel.endTextInput", {dialog: !!document.querySelector("dialog[open]")}); void run("assets.visibility",{visible:!document.hidden}).then(()=>renderGrid()); } })];
   void run("assets.status").then(status => { if (status?.warning) report(status.warning); });
   void run("assets.visibility", {visible:true});
   void run("assets.importState").then(progress=>{if(progress&&(progress.busy||progress.completed||progress.failed||progress.duplicates))showImportProgress(progress);});
   void refresh();
-  return { refresh, async showAsset(id) { const asset = await request("assets.get", {id}); if (!asset || disposed || editingImage) return false; return !!(await openPreview(asset)) && !disposed && preview?.id === asset.id; }, async openAsset(asset) { if (!asset?.id || disposed || editingImage) return false; const opened = await openPreview(asset); return opened === true && !disposed && preview?.id === asset.id && root.classList.contains("has-preview"); }, dispose() { closeContextMenu(); finishMarquee(); ++selectionRevision; document.body.classList.remove("assets-fullscreen"); disposed = true; clearInterval(dragScrollTimer); ++generation; ++previewGeneration; clearTimeout(queryTimer); clearTimeout(eventTimer); observer.disconnect(); document.removeEventListener("keydown", keydown); document.removeEventListener("visibilitychange",visibilityChanged); unsubscribers.forEach(unsubscribe => unsubscribe()); stopMedia(); void request("assets.visibility", {visible:false}).catch(() => {}); void request("assets.endPreview").catch(() => {}); thumbnails.clear(); excerpts.clear(); attemptedThumbs.clear(); } };
+  return { refresh, async showAsset(id) { const asset = await request("assets.get", {id}); if (!asset || disposed || editingImage) return false; return !!(await openPreview(asset)) && !disposed && preview?.id === asset.id; }, async openAsset(asset) { if (!asset?.id || disposed || editingImage) return false; const opened = await openPreview(asset); return opened === true && !disposed && preview?.id === asset.id && root.classList.contains("has-preview"); }, dispose() { closeContextMenu(); if (filterDialog.open) filterDialog.close(); finishMarquee(); ++selectionRevision; document.body.classList.remove("assets-fullscreen"); disposed = true; clearInterval(dragScrollTimer); ++generation; ++previewGeneration; clearTimeout(queryTimer); clearTimeout(eventTimer); observer.disconnect(); document.removeEventListener("keydown", keydown); document.removeEventListener("visibilitychange",visibilityChanged); unsubscribers.forEach(unsubscribe => unsubscribe()); stopMedia(); void request("assets.visibility", {visible:false}).catch(() => {}); void request("assets.endPreview").catch(() => {}); thumbnails.clear(); excerpts.clear(); attemptedThumbs.clear(); } };
 }
 
 function bytes(value) { return value < 1024 ? `${value} B` : value < 1024 * 1024 ? `${(value / 1024).toFixed(1)} KB` : `${(value / (1024 * 1024)).toFixed(1)} MB`; }

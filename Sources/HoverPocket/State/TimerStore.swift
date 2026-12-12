@@ -17,6 +17,8 @@ final class TimerStore: ObservableObject {
     @Published private(set) var runningTimers: [RunningTimer] = []
     @Published private(set) var activeAlert: TimerAlert?
     @Published private(set) var now = Date()
+    @Published private(set) var failedSaves: Set<URL> = []
+    @Published private(set) var unreadableFiles: Set<URL> = []
 
     private let fileManager: FileManager
     private let storageDirectory: URL
@@ -457,28 +459,40 @@ final class TimerStore: ObservableObject {
         var pomodoro: TimerPreset
     }
 
+    private func readSnapshot<Value: Decodable>(_ type: Value.Type, from url: URL) -> Value? {
+        do {
+            return try JSONDecoder().decode(type, from: Data(contentsOf: url))
+        } catch CocoaError.fileReadNoSuchFile {
+            return nil
+        } catch {
+            unreadableFiles.insert(url)
+            return nil
+        }
+    }
+
+    private func preserveUnreadableFile(at url: URL) throws {
+        guard unreadableFiles.contains(url) else { return }
+        let backup = url.appendingPathExtension(UUID().uuidString + ".recovery")
+        try fileManager.copyItem(at: url, to: backup)
+        unreadableFiles.remove(url)
+    }
+
     private func loadDrafts() {
-        guard let data = try? Data(contentsOf: draftsURL),
-              let decoded = try? JSONDecoder().decode(DraftsSnapshot.self, from: data)
-        else { return }
+        guard let decoded = readSnapshot(DraftsSnapshot.self, from: draftsURL) else { return }
         draftStopwatch = decoded.stopwatch ?? .defaultDraft()
         draftTimer = decoded.timer
         draftPomodoro = decoded.pomodoro
     }
 
     private func loadPinnedPresets() {
-        guard let data = try? Data(contentsOf: pinnedURL),
-              let decoded = try? JSONDecoder().decode([TimerPreset].self, from: data)
-        else { return }
+        guard let decoded = readSnapshot([TimerPreset].self, from: pinnedURL) else { return }
         pinnedPresets = Array(decoded.prefix(Self.maxPinnedPresets))
     }
 
     /// Timers that expired while the app was not running are discarded quietly;
     /// re-firing an alarm minutes late would be more confusing than helpful.
     private func restoreRunningTimers() {
-        guard let data = try? Data(contentsOf: runningURL),
-              let decoded = try? JSONDecoder().decode([RunningTimer].self, from: data)
-        else { return }
+        guard let decoded = readSnapshot([RunningTimer].self, from: runningURL) else { return }
         let now = Date()
         runningTimers = decoded.filter { $0.isPaused || $0.endDate > now }
         if runningTimers.count != decoded.count {
@@ -511,14 +525,30 @@ final class TimerStore: ObservableObject {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(runningTimers)
+        try preserveUnreadableFile(at: runningURL)
         try data.write(to: runningURL, options: .atomic)
+        recordWrite(to: runningURL, succeeded: true)
+    }
+
+    private func recordWrite(to url: URL, succeeded: Bool) {
+        if succeeded {
+            if failedSaves.contains(url) { failedSaves.remove(url) }
+        } else {
+            failedSaves.insert(url)
+        }
     }
 
     private func persist<Value: Encodable & Sendable>(_ value: Value, to url: URL) {
         guard persistenceEnabled else { return }
+        do {
+            try preserveUnreadableFile(at: url)
+        } catch {
+            recordWrite(to: url, succeeded: false)
+            return
+        }
         let storageDirectory = self.storageDirectory
         let previousWrite = pendingWriteTask
-        pendingWriteTask = Task.detached(priority: .utility) {
+        pendingWriteTask = Task.detached(priority: .utility) { [weak self] in
             await previousWrite?.value
             do {
                 try FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
@@ -526,8 +556,9 @@ final class TimerStore: ObservableObject {
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 let data = try encoder.encode(value)
                 try data.write(to: url, options: .atomic)
+                await self?.recordWrite(to: url, succeeded: true)
             } catch {
-                // Losing a timer snapshot is not user-visible data loss; ignore.
+                await self?.recordWrite(to: url, succeeded: false)
             }
         }
     }

@@ -222,10 +222,26 @@ internal sealed class StickyVerifier
 
     private void VerifyCorruptJsonRecovery(string root)
     {
+        var mixed = Path.Combine(root, "mixed");
+        var seed = new StickyNotesStore(mixed);
+        var kept = seed.CreateNote(StickyNoteColor.Blue);
+        seed.UpdateNote(kept.Id, "keep", "body", StickyNoteColor.Blue);
+        var pathWithNull = Path.Combine(mixed, "notes.json");
+        File.WriteAllText(pathWithNull, File.ReadAllText(pathWithNull).Insert(1, "null,"));
+        var partial = new StickyNotesStore(mixed);
+        if (partial.ActiveNotes.SingleOrDefault()?.Title != "keep" || partial.LastErrorMessage is null)
+            _failures.Add("partial recovery: a null note hid valid notes");
+        partial.CreateNote(StickyNoteColor.Yellow);
+        if (!Directory.EnumerateFiles(mixed, "*.recovery").Any()) _failures.Add("partial recovery: original notes missing");
+
         File.WriteAllText(Path.Combine(root, "notes.json"), "{ not valid json");
         File.WriteAllText(Path.Combine(root, "settings.json"), "{ not valid json");
 
+        var paths = new[] { Path.Combine(root, "notes.json"), Path.Combine(root, "settings.json") };
+        var original = paths.Select(File.ReadAllBytes).ToArray();
         var recovered = new StickyNotesStore(root);
+        if (!paths.Select((p, i) => File.ReadAllBytes(p).SequenceEqual(original[i])).All(matches => matches))
+            _failures.Add("corrupt sticky documents changed during load");
         if (recovered.ActiveNotes.Count != 0
             || recovered.Preferences.GridSize != StickyNoteGridSize.Medium
             || !recovered.Preferences.ShowUndoToast)
@@ -236,6 +252,22 @@ internal sealed class StickyVerifier
 
         var note = recovered.CreateNote(StickyNoteColor.Yellow);
         recovered.UpdateNote(note.Id, "Recovered", "Writable after corrupt JSON", StickyNoteColor.Yellow);
+
+        recovered.SetGridSize(StickyNoteGridSize.Medium);
+        foreach (var (path, i) in paths.Select((p, index) => (p, index)))
+        {
+            if (!Directory.EnumerateFiles(root, Path.GetFileName(path) + ".*.recovery")
+                .Any(p => File.ReadAllBytes(p).SequenceEqual(original[i])))
+                _failures.Add("first sticky edit did not retain the unreadable document");
+        }
+        var saved = File.ReadAllBytes(paths[0]);
+        using (File.Open(paths[0], FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            try { recovered.UpdateNote(note.Id, "Recovered", "second edit", StickyNoteColor.Yellow); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            if (!saved.SequenceEqual(File.ReadAllBytes(paths[0])) || Directory.EnumerateFiles(root, "*.tmp").Any())
+                _failures.Add("failed sticky save changed the document or left temporary data");
+        }
 
         var reloaded = new StickyNotesStore(root);
         if (reloaded.ActiveNotes.Count != 1 || reloaded.ActiveNotes[0].Title != "Recovered")

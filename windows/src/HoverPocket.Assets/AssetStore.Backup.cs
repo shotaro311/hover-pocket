@@ -30,6 +30,8 @@ public sealed partial class AssetStore
         }
         finally { _writer.Release(); }
     }
+    internal Func<string, string, CancellationToken, Task> CopyRestoreFileAsync { get; init; } = CopyFileAsync;
+
     public Task RestoreAsync(string source, CancellationToken token = default) => Task.Run(() => RestoreCoreAsync(source, token), token);
     private async Task RestoreCoreAsync(string source, CancellationToken token)
     {
@@ -43,7 +45,12 @@ public sealed partial class AssetStore
                 || (File.GetAttributes(Path.Combine(source, "originals")) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException();
             if (manifest.Version != 1 || !AssetFormat.IsUtc(manifest.CreatedAt) || manifest.Assets.Select(a => a.Id).Distinct().Count() != manifest.Assets.Length || manifest.Assets.Select(a => a.Sha256).Distinct().Count() != manifest.Assets.Length) throw new InvalidDataException("対応していないバックアップ形式です。");
             foreach (var asset in manifest.Assets)
-            { AssetFormat.Validate(asset); var path = Path.Combine(source, AssetFormat.RelativePath(asset)); if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0 || new FileInfo(path).Length != asset.SizeBytes || await Task.Run(() => HashFile(path), token) != asset.Sha256) throw new InvalidDataException("バックアップの原本が欠損しているか変更されています。"); }
+            {
+                AssetFormat.Validate(asset);
+                var file = new FileInfo(Path.Combine(source, AssetFormat.RelativePath(asset)));
+                if (!file.Exists || (file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length != asset.SizeBytes)
+                    throw new InvalidDataException("バックアップの原本が欠損しているか変更されています。");
+            }
             if (manifest.Assets.Sum(a => a.SizeBytes) + 512L * 1024 * 1024 > new DriveInfo(Path.GetPathRoot(Root)!).AvailableFreeSpace) throw new IOException("空き容量が不足しています。");
             var categories = manifest.Folders.Concat(manifest.Tags).ToDictionary(c => c.Id);
             var folders = manifest.Folders.Select(c => c.Id).ToHashSet(); var tags = manifest.Tags.Select(c => c.Id).ToHashSet();
@@ -53,18 +60,50 @@ public sealed partial class AssetStore
             foreach (var asset in manifest.Assets) if (asset.FolderIds.Any(id => !folders.Contains(id)) || asset.TagIds.Any(id => !tags.Contains(id))) throw new InvalidDataException("分類の参照が不正です。");
             if (manifest.Searches.Select(s => s.Id).Distinct().Count() != manifest.Searches.Length) throw new InvalidDataException("検索の参照が不正です。");
             foreach (var search in manifest.Searches) { if (!Guid.TryParseExact(search.Id, "D", out _) || string.IsNullOrWhiteSpace(search.Name)) throw new InvalidDataException(); AssetFormat.ValidateQuery(search.Filter); }
-            // Validate everything before writing. On interruption, originals remain discoverable for explicit recovery.
-            using var tx = db.BeginTransaction(); Execute(db, "PRAGMA defer_foreign_keys=ON;");
-            foreach (var (type, items) in new[] { ("folder", manifest.Folders), ("tag", manifest.Tags) }) foreach (var c in items)
-                Execute(db, "INSERT INTO categories VALUES($id,$type,$name,$normalized,$parent)", ("id", c.Id), ("type", type), ("name", c.Name), ("normalized", AssetFormat.Normalize(c.Name)), ("parent", c.ParentId));
-            foreach (var asset in manifest.Assets)
+            var staging = Directory.CreateDirectory(Path.Combine(Root, "staging", $"restore-{Guid.NewGuid():N}")).FullName;
+            var installed = new List<Asset>();
+            try
             {
-                await CopyFileAsync(Path.Combine(source, AssetFormat.RelativePath(asset)), OriginalPath(asset), token);
-                SetOriginalProperties(OriginalPath(asset), asset); Insert(db, asset);
-                foreach (var id in asset.FolderIds.Concat(asset.TagIds)) Execute(db, "INSERT INTO memberships VALUES($asset,$category)", ("asset", asset.Id), ("category", id));
+                foreach (var asset in manifest.Assets)
+                {
+                    var staged = Path.Combine(staging, asset.Id);
+                    await CopyRestoreFileAsync(Path.Combine(source, AssetFormat.RelativePath(asset)), staged, token);
+                    if (new FileInfo(staged).Length != asset.SizeBytes || HashFile(staged) != asset.Sha256)
+                        throw new InvalidDataException("バックアップの原本が欠損しているか変更されています。");
+                }
+                token.ThrowIfCancellationRequested();
+                using var tx = db.BeginTransaction(); Execute(db, "PRAGMA defer_foreign_keys=ON;");
+                foreach (var (type, items) in new[] { ("folder", manifest.Folders), ("tag", manifest.Tags) }) foreach (var c in items)
+                    Execute(db, "INSERT INTO categories VALUES($id,$type,$name,$normalized,$parent)", ("id", c.Id), ("type", type), ("name", c.Name), ("normalized", AssetFormat.Normalize(c.Name)), ("parent", c.ParentId));
+                foreach (var asset in manifest.Assets)
+                {
+                    File.Move(Path.Combine(staging, asset.Id), OriginalPath(asset));
+                    installed.Add(asset);
+                    SetOriginalProperties(OriginalPath(asset), asset); Insert(db, asset);
+                    foreach (var id in asset.FolderIds.Concat(asset.TagIds)) Execute(db, "INSERT INTO memberships VALUES($asset,$category)", ("asset", asset.Id), ("category", id));
+                }
+                foreach (var search in manifest.Searches) Execute(db, "INSERT INTO searches VALUES($id,$name,$filter)", ("id", search.Id), ("name", search.Name), ("filter", JsonSerializer.Serialize(search.Filter, AssetFormat.Json)));
+                tx.Commit();
             }
-            foreach (var search in manifest.Searches) Execute(db, "INSERT INTO searches VALUES($id,$name,$filter)", ("id", search.Id), ("name", search.Name), ("filter", JsonSerializer.Serialize(search.Filter, AssetFormat.Json)));
-            tx.Commit(); Changed?.Invoke();
+            catch
+            {
+                // SQLite rolls back its rows only. Undo copies from this attempt, never a pre-existing original.
+                foreach (var asset in installed)
+                {
+                    var target = OriginalPath(asset);
+                    if (!File.Exists(target) || (File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0
+                        || HashFile(target) != asset.Sha256) continue;
+                    var temporary = Path.Combine(staging, asset.Id);
+                    File.Move(target, temporary);
+                    File.SetAttributes(temporary, FileAttributes.Normal);
+                }
+                throw;
+            }
+            finally
+            {
+                Directory.Delete(staging, recursive: true);
+            }
+            Changed?.Invoke();
         }
         finally { _writer.Release(); }
     }

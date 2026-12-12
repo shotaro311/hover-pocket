@@ -20,16 +20,27 @@ export function request(method, params = undefined) {
     message.params = params;
   }
 
-  const promise = new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-  });
-
   if (!window.chrome?.webview) {
-    pending.delete(id);
     return Promise.reject(new Error("WebView2 bridge is unavailable."));
   }
 
-  window.chrome.webview.postMessage(JSON.stringify(message));
+  const promise = new Promise((resolve, reject) => {
+    // Native pickers, authentication and large transfers can wait for a user.
+    const timeout = /^(calendar\.(getState|loadMonth|selectDate|createDefaultDraft|createEvent|updateEvent|deleteEvent)|timer\.|clipboard\.(getState|readImage)|sticky\.|controls\.|calculator\.|assets\.(query|matches|thumbnail)|weather\.getForecast)/.test(method)
+      ? window.setTimeout(() => {
+        pending.delete(id);
+        reject(new Error("HoverPocket did not respond in time."));
+      }, 45000)
+      : undefined;
+    pending.set(id, { resolve, reject, timeout });
+    try {
+      window.chrome.webview.postMessage(JSON.stringify(message));
+    } catch (error) {
+      pending.delete(id);
+      window.clearTimeout(timeout);
+      reject(error);
+    }
+  });
   return promise;
 }
 
@@ -69,6 +80,7 @@ function handleBridgeMessage(raw) {
     }
 
     pending.delete(message.id);
+    window.clearTimeout(completion.timeout);
     if (message.error) {
       completion.reject(new Error(message.error.message));
       return;

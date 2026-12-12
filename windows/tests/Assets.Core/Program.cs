@@ -76,6 +76,46 @@ using (var rangeStore = new AssetStore(Path.Combine(root, "selection-ranges")))
     await rangeStore.UpdateAsync([ordered[1], ordered[4]], "favorite");
     Check((await rangeStore.SelectionRangeAsync(new(View: "favorites"), ordered[1], ordered[4])).SequenceEqual([ordered[1], ordered[4]]), "range follows active filter");
 }
+// The copy provider models a backup whose second read returns different bytes.
+using (var snapshot = new AssetStore(Path.Combine(root, "snapshot-input")))
+{
+    await snapshot.ImportAsync(source);
+    var other = Path.Combine(root, "second-fixture.txt");
+    await File.WriteAllTextAsync(other, "second fixture");
+    await snapshot.ImportAsync(other);
+    var snapshotPath = Path.Combine(root, "snapshot-input-backup");
+    await snapshot.ExportAsync(snapshotPath);
+
+    var copies = 0;
+    using var destination = new AssetStore(Path.Combine(root, "snapshot-output"))
+    {
+        CopyRestoreFileAsync = async (input, output, token) =>
+        {
+            var bytes = await File.ReadAllBytesAsync(input, token);
+            if (++copies == 2) bytes[0] ^= 1;
+            await File.WriteAllBytesAsync(output, bytes, token);
+        }
+    };
+    var rejected = false;
+    try { await destination.RestoreAsync(snapshotPath); }
+    catch (InvalidDataException) { rejected = true; }
+    Check(copies == 2 && rejected, "restore rejects a same-size copy with a different digest");
+    Check((await destination.QueryAsync(new())).Total == 0
+        && !Directory.EnumerateFileSystemEntries(Path.Combine(destination.Root, "originals")).Any()
+        && !Directory.EnumerateFileSystemEntries(Path.Combine(destination.Root, "staging")).Any(),
+        "failed integrity check publishes no originals or rows and releases staging");
+    await destination.RestoreAsync(snapshotPath);
+    Check((await destination.QueryAsync(new())).Total == 2, "retry restores both verified originals");
+    using var blocked = new AssetStore(Path.Combine(root, "snapshot-collision"));
+    await blocked.Ready;
+    var collisionManifest = JsonSerializer.Deserialize<AssetManifest>(
+        await File.ReadAllTextAsync(Path.Combine(snapshotPath, "manifest.json")), AssetFormat.Json)!;
+    var collision = blocked.OriginalPath(collisionManifest.Assets[1]);
+    await File.WriteAllTextAsync(collision, "unrelated");
+    await Reject(() => blocked.RestoreAsync(snapshotPath), "restore collision rejected");
+    Check(!File.Exists(blocked.OriginalPath(collisionManifest.Assets[0])) && await File.ReadAllTextAsync(collision) == "unrelated"
+        && (await blocked.QueryAsync(new())).Total == 0, "a collision rolls back only this restore's earlier files");
+}
 var duplicate = await store.ImportAsync(source, secondFolder);
 Check(duplicate.Status == "duplicate" && duplicate.AssetId == id, "SHA dedup");
 Check((await store.GetAsync(id))!.FolderIds.Length == 2, "duplicate merges memberships");

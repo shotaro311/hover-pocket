@@ -12,6 +12,9 @@ internal sealed class CalendarStore
     private readonly GoogleCalendarApiClient _apiClient;
     private readonly object _lock = new();
     private CalendarSnapshot? _snapshot;
+    private CancellationTokenSource? _monthRequest;
+    private readonly Dictionary<DateTimeOffset, CalendarSnapshot> _recentMonths = new();
+    private int _connectionRevision;
     private DateTimeOffset _monthAnchor = new(DateTime.Today);
     private DateTimeOffset _selectedDate = new(DateTime.Today);
     private DateTimeOffset? _hoveredDate;
@@ -51,6 +54,7 @@ internal sealed class CalendarStore
     {
         lock (_lock)
         {
+            ResetMonths();
             _connectionStatus = "signing_in";
             _message = "Google Calendar 認証を開始しています。";
         }
@@ -95,7 +99,7 @@ internal sealed class CalendarStore
 
         lock (_lock)
         {
-            _snapshot = null;
+            ResetMonths();
             _connectionStatus = "signed_out";
             _loadStatus = "idle";
             _message = "Google Calendar から切断しました。";
@@ -104,13 +108,35 @@ internal sealed class CalendarStore
         return BuildState();
     }
 
+    private void ResetMonths()
+    {
+        _connectionRevision++;
+        _monthRequest?.Cancel();
+        _monthRequest = null;
+        _snapshot = null;
+        _recentMonths.Clear();
+    }
+
     public async Task<CalendarProviderState> LoadMonthAsync(
         DateTimeOffset monthAnchor,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        DateTimeOffset? selectedDate = null,
+        bool allowCache = false)
     {
+        var month = new DateTimeOffset(CalendarDateMath.StartOfMonth(monthAnchor.LocalDateTime));
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        CalendarSnapshot? cached;
         lock (_lock)
         {
-            _monthAnchor = new DateTimeOffset(CalendarDateMath.StartOfMonth(monthAnchor.LocalDateTime));
+            _monthRequest?.Cancel();
+            _monthRequest = request;
+            _monthAnchor = month;
+            var selection = (selectedDate ?? _selectedDate).LocalDateTime.Date;
+            _selectedDate = CalendarDateMath.StartOfMonth(selection) == month.LocalDateTime
+                ? new DateTimeOffset(selection) : month;
+            _hoveredDate = null;
+            if (_snapshot?.MonthAnchor != month) _snapshot = _recentMonths.GetValueOrDefault(month);
+            cached = _snapshot;
             _loadStatus = "loading";
             _message = "予定を取得しています。";
         }
@@ -118,56 +144,62 @@ internal sealed class CalendarStore
         try
         {
             if (!_oauth.IsConfigured)
-            {
                 throw new GoogleOAuthException("missing_configuration", "Google OAuth client is not configured.");
-            }
-
-            if (!_oauth.HasRequiredCalendarCredential())
-            {
-                var status = _oauth.StoredCredentialStatus();
+            var status = _oauth.StoredCredentialStatus();
+            if (status != GoogleOAuthStoredCredentialStatus.Ready)
                 throw status == GoogleOAuthStoredCredentialStatus.NeedsReconnect
                     ? new GoogleOAuthException("needs_reconnect", "Reconnect Google Calendar to continue.", requiresReconnect: true)
                     : new GoogleOAuthException("signed_out", "Google Calendar is not connected.", requiresReconnect: true);
-            }
 
-            var snapshot = await _apiClient.FetchMonthAsync(monthAnchor, cancellationToken);
+            var snapshot = allowCache && cached != null &&
+                DateTimeOffset.UtcNow - cached.UpdatedAt < TimeSpan.FromMinutes(1)
+                ? cached
+                : await _apiClient.FetchMonthAsync(month, request.Token);
             lock (_lock)
             {
-                _snapshot = snapshot;
-                _monthAnchor = snapshot.MonthAnchor;
-                _connectionStatus = "signed_in";
-                _loadStatus = "loaded";
-                _message = "予定を取得しました。";
+                if (ReferenceEquals(_monthRequest, request))
+                {
+                    _snapshot = snapshot;
+                    _recentMonths[month] = snapshot;
+                    if (_recentMonths.Count > 3)
+                    {
+                        var oldest = _recentMonths.Where(item => item.Key != month).MinBy(item => item.Value.UpdatedAt);
+                        _recentMonths.Remove(oldest.Key);
+                    }
+                    _connectionStatus = "signed_in";
+                    _loadStatus = "loaded";
+                    _message = "予定を取得しました。";
+                }
             }
         }
-        catch (Exception ex) when (ex is GoogleOAuthException or GoogleCalendarApiException or HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception ex) when (ex is GoogleOAuthException or GoogleCalendarApiException or HttpRequestException or OperationCanceledException or InvalidOperationException)
         {
             lock (_lock)
             {
-                _connectionStatus = ex is GoogleOAuthException { RequiresReconnect: true }
-                    or GoogleCalendarApiException { RequiresReconnect: true }
-                    ? "needs_reconnect"
-                    : _connectionStatus;
-                _loadStatus = "failed";
-                _message = SafeMessage(ex);
+                if (ReferenceEquals(_monthRequest, request))
+                {
+                    SetFailure(ex);
+                    if (_connectionStatus == "needs_reconnect") ResetMonths();
+                }
             }
+        }
+        finally
+        {
+            lock (_lock)
+                if (ReferenceEquals(_monthRequest, request)) _monthRequest = null;
         }
 
         return BuildState();
     }
 
-    public CalendarProviderState SelectDate(DateTimeOffset date)
+    public void SelectDate(DateTimeOffset date)
     {
         lock (_lock)
         {
-            _selectedDate = new DateTimeOffset(date.LocalDateTime.Date);
-            if (_selectedDate.Month != _monthAnchor.Month || _selectedDate.Year != _monthAnchor.Year)
-            {
-                _monthAnchor = new DateTimeOffset(CalendarDateMath.StartOfMonth(_selectedDate.LocalDateTime));
-            }
+            var day = date.LocalDateTime.Date;
+            if (CalendarDateMath.StartOfMonth(day) == CalendarDateMath.StartOfMonth(_monthAnchor.LocalDateTime))
+                _selectedDate = new DateTimeOffset(day);
         }
-
-        return BuildState();
     }
 
     public CalendarProviderState HoverDate(DateTimeOffset? date)
@@ -207,15 +239,27 @@ internal sealed class CalendarStore
 
     public async Task<CalendarProviderState> CreateEventAsync(
         CalendarEventDraft draft,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? requestId = null)
     {
         var normalized = draft.Normalized();
         try
         {
             EnsureWritableCalendar(normalized.CalendarId);
-            await _apiClient.CreateEventAsync(normalized, cancellationToken);
-            _message = "予定を追加しました。";
-            return await LoadMonthAsync(_monthAnchor, cancellationToken);
+            var revision = _connectionRevision;
+            var eventId = requestId is { } key ? CapabilityEventId(key.ToString("N")) : null;
+            var source = WritableSources().FirstOrDefault(item => item.Id == normalized.CalendarId);
+            try
+            {
+                await _apiClient.CreateEventAsync(normalized, cancellationToken, source, eventId);
+            }
+            catch (GoogleCalendarApiException ex) when (ex.Code == "conflict" && eventId != null && source != null)
+            {
+                var saved = await _apiClient.FetchEventAsync(source.Id, eventId, source, cancellationToken);
+                if (!CapabilityEventMatches(saved, normalized))
+                    throw new InvalidOperationException("同じ操作の予定が登録済みです。更新して内容を確認してください。");
+            }
+            return await AfterMutationAsync(revision, cancellationToken);
         }
         catch (Exception ex) when (ex is GoogleOAuthException or GoogleCalendarApiException or HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
@@ -229,16 +273,21 @@ internal sealed class CalendarStore
         DateTimeOffset end,
         CancellationToken cancellationToken = default)
     {
-        await LoadMonthAsync(start, cancellationToken);
+        // The caller filters all-day events by local date. Include both timezone boundaries.
+        var revision = ConnectedRevision();
+        var result = await _apiClient.FetchWindowAsync(start, start.AddDays(-1), end.AddDays(1), cancellationToken);
+        if (revision != ConnectedRevision()) throw new GoogleCalendarApiException("calendar_unavailable", "Calendar account changed.");
+        return result.Events;
+    }
+
+    private int ConnectedRevision()
+    {
         lock (_lock)
         {
-            if (_snapshot is null || _loadStatus != "loaded")
-            {
+            RefreshConnectionStatus();
+            if (_connectionStatus != "signed_in")
                 throw new GoogleCalendarApiException("calendar_unavailable", ResolveMessage());
-            }
-            return _snapshot.Events
-                .OrderBy(item => item.Start)
-                .ToArray();
+            return _connectionRevision;
         }
     }
 
@@ -277,16 +326,10 @@ internal sealed class CalendarStore
         CancellationToken cancellationToken = default)
     {
         var externalEventId = CapabilityEventId(idempotencyKey);
-        await LoadMonthAsync(request.Start, cancellationToken);
-        CalendarSource source;
-        lock (_lock)
-        {
-            if (_snapshot is null || _loadStatus != "loaded")
-            {
-                throw new GoogleCalendarApiException("calendar_unavailable", ResolveMessage());
-            }
-            source = SelectWritableSourceForCapability(_snapshot.Sources, request.CalendarId);
-        }
+        var revision = ConnectedRevision();
+        var sources = await _apiClient.FetchSourcesAsync(cancellationToken);
+        if (revision != ConnectedRevision()) throw new GoogleCalendarApiException("calendar_unavailable", "Calendar account changed.");
+        var source = SelectWritableSourceForCapability(sources, request.CalendarId);
 
         var draft = new CalendarEventDraft(
             source.Id,
@@ -315,7 +358,7 @@ internal sealed class CalendarStore
         {
             throw new CapabilityHandlerException("CAPABILITY_READBACK_MISMATCH", "calendar.idempotency");
         }
-        await LoadMonthAsync(request.Start, cancellationToken);
+        await AfterMutationAsync(revision, cancellationToken);
         return observed;
     }
 
@@ -366,9 +409,9 @@ internal sealed class CalendarStore
         try
         {
             EnsureWritableEvent(normalized.CalendarId, normalized.EventId);
+            var revision = _connectionRevision;
             await _apiClient.UpdateEventAsync(normalized, cancellationToken);
-            _message = "予定を更新しました。";
-            return await LoadMonthAsync(_monthAnchor, cancellationToken);
+            return await AfterMutationAsync(revision, cancellationToken);
         }
         catch (Exception ex) when (ex is GoogleOAuthException or GoogleCalendarApiException or HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
@@ -385,15 +428,27 @@ internal sealed class CalendarStore
         try
         {
             EnsureWritableEvent(calendarId, eventId);
+            var revision = _connectionRevision;
             await _apiClient.DeleteEventAsync(calendarId, eventId, cancellationToken);
-            _message = "予定を削除しました。";
-            return await LoadMonthAsync(_monthAnchor, cancellationToken);
+            return await AfterMutationAsync(revision, cancellationToken);
         }
         catch (Exception ex) when (ex is GoogleOAuthException or GoogleCalendarApiException or HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
             SetFailure(ex);
             return BuildState();
         }
+    }
+
+    private async Task<CalendarProviderState> AfterMutationAsync(int revision, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            if (revision != _connectionRevision) return BuildState() with { MutationSucceeded = true };
+            _recentMonths.Clear();
+            _snapshot = null;
+        }
+        var state = await LoadMonthAsync(_monthAnchor, cancellationToken);
+        return state with { MutationSucceeded = true };
     }
 
     private IEnumerable<CalendarSource> WritableSources()
@@ -454,16 +509,19 @@ internal sealed class CalendarStore
 
         if (!_oauth.IsConfigured)
         {
+            if (_snapshot != null || _recentMonths.Count > 0) ResetMonths();
             _connectionStatus = "missing_configuration";
             return;
         }
 
         _connectionStatus = _oauth.StoredCredentialStatus() switch
         {
+            GoogleOAuthStoredCredentialStatus.Ready when _connectionStatus == "needs_reconnect" => "needs_reconnect",
             GoogleOAuthStoredCredentialStatus.Ready => "signed_in",
             GoogleOAuthStoredCredentialStatus.NeedsReconnect => "needs_reconnect",
             _ => "signed_out"
         };
+        if (_connectionStatus != "signed_in" && (_snapshot != null || _recentMonths.Count > 0)) ResetMonths();
     }
 
     private string ResolveMessage()

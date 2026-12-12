@@ -2214,10 +2214,16 @@ def main() -> None:
     ]
     if save_settings.find("_settingsStore.Save(normalized)") > save_settings.find("CurrentSettings = normalized"):
         fail("Windows in-memory settings mutate before durable persistence")
-    if 'File.Move(temporaryPath, SettingsPath, overwrite: true);' not in (
-        ROOT / "windows" / "src" / "HoverPocket.Shell" / "Configuration" / "UserSettingsStore.cs"
-    ).read_text(encoding="utf-8"):
-        fail("Windows settings persistence is not replace-on-success")
+    writer = (
+        ROOT / "windows" / "src" / "HoverPocket.Shell" / "Configuration" / "RecoverableJsonFile.cs"
+    ).read_text(encoding="utf-8")
+    save_call = "RecoverableJsonFile.Write(SettingsPath, settings, JsonOptions, ref _preserveUnreadableSettings);"
+    durable = writer.find("stream.Flush(flushToDisk: true);")
+    if save_call not in windows_settings_store or "File.WriteAllText(SettingsPath" in windows_settings_store \
+            or "FileMode.CreateNew" not in writer or durable < 0 \
+            or writer.find("File.Move(temporary, path, overwrite);") < durable \
+            or writer.find("File.Replace(temporary, path,") < durable or ".recovery" not in writer:
+        fail("Windows settings must commit a complete temporary file and preserve unreadable originals")
     if "OpenAIRealtimeCredentialStore" not in windows_credentials \
             or "CryptographicOperations.ZeroMemory(bytes);" not in windows_credentials \
             or "Marshal.Copy(bytes, 0, blob, bytes.Length);" not in windows_credentials:

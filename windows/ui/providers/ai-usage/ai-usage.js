@@ -145,8 +145,16 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
   }
 
   async function refresh(options) {
+    if (refreshButton.disabled) return;
+    refreshButton.disabled = true;
     const call = options?.panelOpened ? request("aiUsage.getState", { refresh: true }) : request("aiUsage.refresh");
-    await call.then(accept).catch(() => {});
+    try {
+      accept(await call);
+    } catch {
+      updated.textContent = tx("更新できません。再試行してください。", "Refresh failed. Try again.");
+    } finally {
+      refreshButton.disabled = false;
+    }
   }
 
   async function save(params) {
@@ -187,8 +195,13 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
     listMode.disabled = meterMode.disabled = !usage;
     const latest = services.filter((service) => service.status === "ok" && !isExpired(service))
       .map((service) => Date.parse(service.fetchedAt)).filter(Number.isFinite);
+    const unavailable = services.filter(service => service.status === "error" || isExpired(service));
+    updated.title = unavailable.map(service => service.name).join(" / ");
     updated.replaceChildren();
     if (services.some((service) => service.refreshing)) updated.textContent = tx("更新中…", "Updating…");
+    else if (unavailable.length) {
+      updated.textContent = tx(`${latest.length}件更新・${unavailable.length}件未取得`, `${latest.length} updated · ${unavailable.length} unavailable`);
+    }
     else if (latest.length) {
       const time = timeFormat.format(Math.max(...latest));
       updated.append(...numberText(tx(`${time} 更新`, `Updated ${time}`)));

@@ -48,9 +48,15 @@ export async function verifyAssetSelection() {
   try {
     await until(()=>card("a"));
     const root = host.querySelector(".assets-root");
+    const filterToggle = host.querySelector(".assets-filter-toggle");
+    const filterDialog = host.querySelector(".assets-filter-dialog");
+    filterToggle.click();
+    check(filterDialog.open && filterDialog.contains(host.querySelector(".assets-format")), "one filter button exposes file type and display settings");
     const emptyFormat = host.querySelector(".assets-format");
     emptyFormat.value = "kind:pdf"; emptyFormat.dispatchEvent(new Event("change"));
     await until(()=>root.dataset.queryState === "empty");
+    filterDialog.querySelector("header button").click();
+    check(!filterDialog.open && filterToggle.querySelector("b").textContent === "1", "active filter count survives closing display settings");
     check(!host.querySelector(".assets-query-state").hidden && host.querySelector(".assets-query-state").textContent.includes("条件に合う素材がありません"), "zero matches explain the active filters");
     check(!host.querySelector("[data-action=clearFilters]").hidden, "filter reset is available beside search controls");
     host.querySelector("[data-action=clearFilters]").click(); await until(()=>root.dataset.queryState === "ready" && card("a"));
@@ -81,7 +87,11 @@ export async function verifyAssetSelection() {
     slider.value=originalSize; slider.dispatchEvent(new Event("input")); sort.value="created"; sort.dispatchEvent(new Event("change")); host.querySelector("[data-action=sortDirection]").click(); await wait(60);
     host.style.width="480px"; await wait(60);
     const narrowToolbar=host.querySelector(".assets-toolbar");
-    check(getComputedStyle(narrowToolbar).flexWrap==="nowrap" && getComputedStyle(narrowToolbar).overflowX==="auto" && narrowToolbar.clientHeight<70,"toolbar stays on one scrollable row in narrow panels");
+    check(getComputedStyle(narrowToolbar).flexWrap==="nowrap" && narrowToolbar.scrollWidth<=narrowToolbar.clientWidth && narrowToolbar.clientHeight<70,"primary toolbar fits one row at 480px");
+    const compact = [".assets-search-field", "[data-action=add]", "[data-action=screenshot]", "[data-action=recording]", ".assets-filter-toggle"];
+    check(compact.every(selector => narrowToolbar.querySelector(selector).getBoundingClientRect().width > 0), "primary actions stay visible without scrolling");
+    host.style.width="320px"; await wait(60);
+    check(narrowToolbar.scrollWidth>narrowToolbar.clientWidth && getComputedStyle(narrowToolbar).overflowX==="auto", "extra-narrow toolbar still scrolls");
     host.style.width="900px"; await wait(60);
     host.querySelector("[data-action=recording]").click();
     check(last("assets.capture").kind==="regionRecording" && last("assets.capture").folderId===null,"video icon starts region recording");

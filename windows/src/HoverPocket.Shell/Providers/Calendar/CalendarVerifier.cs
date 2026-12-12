@@ -27,6 +27,7 @@ internal sealed class CalendarVerifier
             VerifyRequestConstruction().GetAwaiter().GetResult();
             VerifyConsole.WriteLine("calendar verify: month-grid");
             VerifyMonthGridModel();
+            VerifyParallelSources().GetAwaiter().GetResult();
             VerifyConsole.WriteLine("calendar verify: read-only guards");
             VerifyReadOnlyGuards().GetAwaiter().GetResult();
         }
@@ -405,6 +406,27 @@ internal sealed class CalendarVerifier
         }
     }
 
+    private async Task VerifyParallelSources()
+    {
+        var sources = Enumerable.Range(0, 7)
+            .Select(i => new CalendarSource(i.ToString(), "Test", null, "Asia/Tokyo", false, "reader")).ToArray();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var entered = 0;
+        var read = GoogleCalendarApiClient.FetchSelectedAsync(sources, async source =>
+        {
+            Interlocked.Increment(ref entered);
+            await gate.Task.ConfigureAwait(false);
+            var day = new DateTimeOffset(DateTime.Today);
+            return new[] { new CalendarEventOccurrence(source.Id, source.Id, source.Id, "Test", null, false,
+                source.Id, null, null, day, day.AddDays(1), true, null) };
+        }, CancellationToken.None);
+        if (entered != 3) _failures.Add("loading: expected three source reads before first response");
+        gate.SetResult();
+        var events = await read.ConfigureAwait(false);
+        if (!events.Select(item => item.CalendarId).SequenceEqual(sources.Select(source => source.Id)))
+            _failures.Add("loading: parallel reads must preserve source order");
+    }
+
     private void VerifyMonthGridModel()
     {
         var month = new DateTimeOffset(2026, 7, 1, 0, 0, 0, TimeSpan.Zero);
@@ -445,6 +467,15 @@ internal sealed class CalendarVerifier
         {
             _failures.Add("grid: visible month boundary was not correct");
         }
+
+        var start = new DateTimeOffset(new DateTime(2026, 7, 4, 23, 30, 0, DateTimeKind.Local));
+        var spanning = snapshot with { Events = [
+            allDay, allDay with { Start = start, End = start.AddMinutes(30), IsAllDay = false },
+            allDay with { Start = start.AddDays(-10), End = start.AddDays(1), IsAllDay = false }
+        ] };
+        foreach (var cell in spanning.DayCells(month, month, null))
+            if (!cell.Events.SequenceEqual(spanning.EventsForDay(cell.Date)))
+                _failures.Add("grid: wrong events for " + cell.Id);
 
         var julyFirst = cells.FirstOrDefault(cell => cell.Id == "2026-07-01");
         if (julyFirst is null || julyFirst.Events.Count != 1 || !julyFirst.Events[0].IsAllDay)

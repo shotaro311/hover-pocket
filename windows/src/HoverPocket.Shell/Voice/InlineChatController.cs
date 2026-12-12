@@ -10,6 +10,7 @@ internal sealed class InlineChatController : IAsyncDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Dictionary<string, string> _drafts = [];
     private string _draftKey = "";
+    private (string? ThreadId, IReadOnlyList<CodexChatHistoryEntry> Entries)? _turnHistory;
     private string? _error;
     private bool _pending, _disposed;
     private bool _creatingThread;
@@ -41,8 +42,15 @@ internal sealed class InlineChatController : IAsyncDisposable
     {
         var snapshot = _chat.Snapshot;
         IReadOnlyList<CodexChatHistoryEntry> history;
-        try { history = _chat.History; }
-        catch (IOException) { history = []; _error = "chat_history_failed"; }
+        // Index files do not change for every piece of a streamed reply.
+        if (snapshot.Busy && _turnHistory is { } saved && saved.ThreadId == snapshot.ThreadId)
+            history = saved.Entries;
+        else
+        {
+            try { history = _chat.History; }
+            catch (IOException) { history = []; _error = "chat_history_failed"; }
+            _turnHistory = snapshot.Busy ? (snapshot.ThreadId, history) : null;
+        }
         return new { threadId = snapshot.ThreadId, busy = Busy, errorCode = _error ?? snapshot.ErrorCode,
             draft = Draft, draftVersion = _draftVersion, expanded = Expanded, folded = Folded, phase = snapshot.Phase, model = _chat.Model, effort = _chat.Effort, models = _chat.Models, messages = snapshot.Messages, history };
     }

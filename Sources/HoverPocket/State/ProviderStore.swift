@@ -293,7 +293,7 @@ final class ProviderStore: ObservableObject {
 
     private func syncProviderSideEffects() {
         let clipboardVisible = visibleManifests.contains { $0.id == ClipboardProvider.pluginID }
-        ClipboardHistoryStore.shared.capturesText = clipboardVisible
+        ClipboardHistoryStore.shared.capturesHistory = clipboardVisible
         ClipboardHistoryStore.shared.autoImportEnabled = { [weak self] in self?.settings.libraryAutoImportClipboardImages == true }
         if clipboardVisible || settings.libraryAutoImportClipboardImages {
             ClipboardHistoryStore.shared.startMonitoring()

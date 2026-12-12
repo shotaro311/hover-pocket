@@ -204,12 +204,26 @@ actor AssetLibraryStore {
         }
     }
     func assets(_ sql: String, _ values: [String?] = []) throws -> [LibraryAsset] {
-        try db.rows(sql, values).map { row in
-            let memberships = try db.rows("SELECT categories.id,type FROM memberships JOIN categories ON category=categories.id WHERE asset=?", [row["id"]])
-            return try LibraryAsset(databaseRow: row,
-                folderIds: memberships.filter { $0["type"] == "folder" }.compactMap { $0["id"] }.sorted(),
-                tagIds: memberships.filter { $0["type"] == "tag" }.compactMap { $0["id"] }.sorted())
+        let rows = try db.rows(sql, values)
+        var items: [LibraryAsset] = []
+        items.reserveCapacity(rows.count)
+        for offset in stride(from: 0, to: rows.count, by: 200) {
+            let page = rows[offset..<min(offset + 200, rows.count)]
+            let ids = page.map { $0["id"] }
+            let placeholders = ids.map { _ in "?" }.joined(separator: ",")
+            let links = try db.rows(
+                "SELECT m.asset,c.id,c.type FROM memberships m JOIN categories c ON c.id=m.category WHERE m.asset IN (\(placeholders))",
+                ids
+            )
+            let grouped = Dictionary(grouping: links) { $0["asset"] }
+            for row in page {
+                let memberships = grouped[row["id"]] ?? []
+                items.append(try LibraryAsset(databaseRow: row,
+                    folderIds: memberships.filter { $0["type"] == "folder" }.compactMap { $0["id"] }.sorted(),
+                    tagIds: memberships.filter { $0["type"] == "tag" }.compactMap { $0["id"] }.sorted()))
+            }
         }
+        return items
     }
     func get(_ id: String) throws -> LibraryAsset? { try assets("SELECT * FROM assets WHERE id=?", [id]).first }
     func categories(_ type: String) throws -> [LibraryCategory] {
@@ -227,10 +241,11 @@ actor AssetLibraryStore {
         try q.validate()
         var clauses = ["trashed=?"], args: [String?] = [q.view == "trash" ? "1" : "0"]
         if q.view == "favorites" { clauses.append("favorite=1") }
-        if q.view == "uncategorized" { clauses.append("NOT EXISTS(SELECT 1 FROM memberships WHERE asset=assets.id)") }
-        if !q.text.isEmpty {
-            clauses.append("(instr(normalized,?)>0 OR EXISTS(SELECT 1 FROM memberships JOIN categories ON category=categories.id WHERE asset=assets.id AND instr(categories.normalized,?)>0))")
-            args += [format.normalize(q.text), format.normalize(q.text)]
+        if q.view == "uncategorized" { clauses.append("NOT EXISTS(SELECT 1 FROM memberships m JOIN categories c ON c.id=m.category WHERE m.asset=assets.id AND c.type='folder')") }
+        for part in format.normalize(q.text).split(whereSeparator: { $0.isWhitespace }) {
+            let word = String(part)
+            clauses.append("(instr(normalized,?)>0 OR instr(extension,?)>0 OR EXISTS(SELECT 1 FROM memberships m JOIN categories c ON m.category=c.id WHERE m.asset=assets.id AND c.type='tag' AND instr(c.normalized,?)>0))")
+            args += [word, word, word]
         }
         if let kind = q.kind, !kind.isEmpty { clauses.append("kind=?"); args.append(kind) }
         if let ext = q.extension { clauses.append("extension=?"); args.append(ext) }
@@ -453,8 +468,11 @@ actor AssetLibraryStore {
             guard Set(a.folderIds).isSubset(of: folders), Set(a.tagIds).isSubset(of: tags) else { throw LibraryError.message("素材の分類参照が不正です。") }
             let file = source.appendingPathComponent(a.relativePath)
             try Self.noLinks(file)
-            guard (try fm.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value == a.sizeBytes,
-                  try Self.hash(file) == a.sha256 else { throw LibraryError.message("バックアップの原本が欠損・変更されています。") }
+            let attributes = try fm.attributesOfItem(atPath: file.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular,
+                  (attributes[.size] as? NSNumber)?.int64Value == a.sizeBytes else {
+                throw LibraryError.message("バックアップの原本が欠損・変更されています。")
+            }
             let sum = total.addingReportingOverflow(a.sizeBytes)
             guard !sum.overflow else { throw LibraryError.message("バックアップの容量が不正です。") }; total = sum.partialValue
         }
@@ -463,17 +481,47 @@ actor AssetLibraryStore {
             guard LibraryFormat.validID(s.id), !s.name.isEmpty else { throw LibraryError.message("保存検索が不正です。") }
             try s.filter.validate()
         }
-        try db.transaction {
-            for (type, list) in [("folder", manifest.folders), ("tag", manifest.tags)] {
-                for c in list { try db.execute("INSERT INTO categories VALUES(?,?,?,?,?)", [c.id, type, c.name, format.normalize(c.name), c.parentId]) }
+        let staging = root.appendingPathComponent("staging/restore-\(UUID().uuidString)", isDirectory: true)
+        try Self.noLinks(staging)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: staging) }
+        for a in manifest.assets {
+            try Task.checkCancellation()
+            let file = source.appendingPathComponent(a.relativePath)
+            try Self.noLinks(file)
+            let copy = staging.appendingPathComponent(a.id)
+            try fm.copyItem(at: file, to: copy)
+            try Self.noLinks(copy)
+            let attributes = try fm.attributesOfItem(atPath: copy.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular,
+                  (attributes[.size] as? NSNumber)?.int64Value == a.sizeBytes,
+                  try Self.hash(copy) == a.sha256 else {
+                throw LibraryError.message("復元したファイルがバックアップの記録と一致しません。")
             }
-            for a in manifest.assets {
-                let target = try path(a)
-                try fm.copyItem(at: source.appendingPathComponent(a.relativePath), to: target)
-                try protect(target, a); try insert(a)
-                for id in a.folderIds + a.tagIds { try db.execute("INSERT INTO memberships VALUES(?,?)", [a.id, id]) }
+        }
+        var installed: [URL] = []
+        do {
+            try db.transaction {
+                for (type, list) in [("folder", manifest.folders), ("tag", manifest.tags)] {
+                    for c in list { try db.execute("INSERT INTO categories VALUES(?,?,?,?,?)", [c.id, type, c.name, format.normalize(c.name), c.parentId]) }
+                }
+                for a in manifest.assets {
+                    try Task.checkCancellation()
+                    let target = try path(a)
+                    try fm.moveItem(at: staging.appendingPathComponent(a.id), to: target)
+                    installed.append(target)
+                    try protect(target, a)
+                    try insert(a)
+                    for id in a.folderIds + a.tagIds { try db.execute("INSERT INTO memberships VALUES(?,?)", [a.id, id]) }
+                }
+                for s in manifest.searches { try db.execute("INSERT INTO searches VALUES(?,?,?)", [s.id, s.name, String(decoding: JSONEncoder().encode(s.filter), as: UTF8.self)]) }
             }
-            for s in manifest.searches { try db.execute("INSERT INTO searches VALUES(?,?,?)", [s.id, s.name, String(decoding: JSONEncoder().encode(s.filter), as: UTF8.self)]) }
+        } catch {
+            // Only roll back files moved by this restore. Keep any pre-existing originals.
+            for target in installed {
+                try? fm.moveItem(at: target, to: staging.appendingPathComponent(target.lastPathComponent))
+            }
+            throw error
         }
     }
     func orphans() throws -> [URL] {

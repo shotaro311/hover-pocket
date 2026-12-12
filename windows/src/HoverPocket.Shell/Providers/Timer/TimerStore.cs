@@ -1,3 +1,4 @@
+using HoverPocket.Shell.Configuration;
 using System.IO;
 using System.Media;
 using System.Text.Json;
@@ -24,6 +25,9 @@ internal sealed class TimerStore : IDisposable
     private readonly bool _enableScheduler;
     private System.Threading.Timer? _tickTimer;
     private bool _disposed;
+    private bool _expirySavePending;
+    private readonly List<TimerAlert> _waitingAlerts = [];
+    private readonly HashSet<string> _preserveFiles = [];
 
     public TimerStore(
         string? storageDirectory = null,
@@ -38,9 +42,10 @@ internal sealed class TimerStore : IDisposable
 
         var drafts = LoadOrDefault(DraftsPath, DraftsSnapshot.Default());
         DraftStopwatch = drafts.Stopwatch ?? StopwatchPreset.DefaultDraft();
-        DraftTimer = drafts.Timer;
-        DraftPomodoro = drafts.Pomodoro;
-        PinnedPresets = LoadOrDefault(PinnedPath, Array.Empty<TimerPreset>())
+        if (drafts.Timer is null || drafts.Pomodoro is null) _preserveFiles.Add(DraftsPath);
+        DraftTimer = drafts.Timer ?? TimerPreset.DefaultTimerDraft();
+        DraftPomodoro = drafts.Pomodoro ?? TimerPreset.DefaultPomodoroDraft();
+        PinnedPresets = ReadEntries<TimerPreset>(PinnedPath)
             .Take(MaxPinnedPresets)
             .ToList();
         RunningTimers = RestoreRunningTimers();
@@ -224,6 +229,7 @@ internal sealed class TimerStore : IDisposable
             var index = RunningTimers.FindIndex(timer => timer.Id == id);
             if (index < 0)
             {
+                _waitingAlerts.RemoveAll(alert => alert.Id == id);
                 if (ActiveAlert?.Id == id)
                 {
                     StopAlertLocked();
@@ -241,6 +247,7 @@ internal sealed class TimerStore : IDisposable
                 RunningTimers.Insert(index, timer);
                 throw;
             }
+            _waitingAlerts.RemoveAll(alert => alert.Id == id);
             if (ActiveAlert?.Id == id)
             {
                 StopAlertLocked();
@@ -414,9 +421,17 @@ internal sealed class TimerStore : IDisposable
                 }
             }
 
-            if (expired.Length > 0)
+            if (expired.Length > 0 || _expirySavePending)
             {
-                PersistRunningLocked();
+                try
+                {
+                    PersistRunningLocked();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // The alerts and phase changes already happened. Retry only the current snapshot.
+                    _expirySavePending = true;
+                }
             }
 
             SyncTickTimerLocked();
@@ -452,10 +467,15 @@ internal sealed class TimerStore : IDisposable
         }
 
         var alert = new TimerAlert(timer.Id, timer.Title, timer.Color, now, timer.SoundEnabled);
-        ActiveAlert = alert;
-        if (timer.SoundEnabled)
+        if (ActiveAlert is null)
         {
-            _alertSound.StartLoop();
+            ActiveAlert = alert;
+            if (alert.SoundEnabled) _alertSound.StartLoop();
+        }
+        else if (ActiveAlert.Id != alert.Id && !_waitingAlerts.Any(item => item.Id == alert.Id))
+        {
+            // A repeating Pomodoro keeps advancing while its previous alert is still visible.
+            _waitingAlerts.Add(alert);
         }
 
         if (timer.IsPomodoro)
@@ -486,12 +506,15 @@ internal sealed class TimerStore : IDisposable
     private void StopAlertLocked()
     {
         _alertSound.Stop();
-        ActiveAlert = null;
+        ActiveAlert = _waitingAlerts.FirstOrDefault();
+        if (ActiveAlert is null) return;
+        _waitingAlerts.RemoveAt(0);
+        if (ActiveAlert.SoundEnabled) _alertSound.StartLoop();
     }
 
     private List<RunningTimer> RestoreRunningTimers()
     {
-        var decoded = LoadOrDefault(RunningPath, Array.Empty<RunningTimer>());
+        var decoded = ReadEntries<RunningTimer>(RunningPath);
         var now = _clock.UtcNow;
         var restored = decoded
             .Where(timer => timer.IsPaused || timer.EndAtUtc > now)
@@ -500,7 +523,11 @@ internal sealed class TimerStore : IDisposable
         if (restored.Count != decoded.Length)
         {
             RunningTimers = restored;
-            PersistRunningLocked();
+            try { PersistRunningLocked(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _expirySavePending = true;
+            }
         }
 
         return restored;
@@ -557,55 +584,39 @@ internal sealed class TimerStore : IDisposable
 
     private void PersistRunningLocked()
     {
-        PersistAtomically(RunningPath, RunningTimers);
+        Persist(RunningPath, RunningTimers);
+        _expirySavePending = false;
     }
 
     private void Persist<T>(string path, T value)
     {
         Directory.CreateDirectory(StorageDirectory);
-        var json = JsonSerializer.Serialize(value, JsonOptions);
-        File.WriteAllText(path, json);
+        var preserve = _preserveFiles.Contains(path);
+        RecoverableJsonFile.Write(path, value, JsonOptions, ref preserve);
+        _preserveFiles.Remove(path);
     }
 
-    private void PersistAtomically<T>(string path, T value)
+    private T[] ReadEntries<T>(string path) where T : class
     {
-        Directory.CreateDirectory(StorageDirectory);
-        var temporaryPath = $"{path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(value, JsonOptions));
-            File.Move(temporaryPath, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(temporaryPath))
-            {
-                File.Delete(temporaryPath);
-            }
-        }
+        var entries = LoadOrDefault(path, Array.Empty<T>());
+        if (!entries.Any(entry => entry is null)) return entries;
+        _preserveFiles.Add(path);
+        return entries.OfType<T>().ToArray();
     }
 
     private T LoadOrDefault<T>(string path, T fallback)
     {
         try
         {
-            if (!File.Exists(path))
-            {
-                return fallback;
-            }
-
-            return JsonSerializer.Deserialize<T>(File.ReadAllText(path), JsonOptions) ?? fallback;
+            return JsonSerializer.Deserialize<T>(File.ReadAllText(path), JsonOptions) ?? throw new JsonException();
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             return fallback;
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
-            return fallback;
-        }
-        catch (UnauthorizedAccessException)
-        {
+            _preserveFiles.Add(path);
             return fallback;
         }
     }
@@ -625,7 +636,7 @@ internal sealed class TimerStore : IDisposable
             return;
         }
 
-        var needsTick = RunningTimers.Any(timer => !timer.IsPaused);
+        var needsTick = _expirySavePending || RunningTimers.Any(timer => !timer.IsPaused);
         if (needsTick && _tickTimer is null)
         {
             _tickTimer = new System.Threading.Timer(_ => CheckExpired(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));

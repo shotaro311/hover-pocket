@@ -17,13 +17,18 @@ final class GoogleCalendarStore: ObservableObject {
     static let shared = GoogleCalendarStore()
 
     @Published private(set) var connectionState: GoogleCalendarConnectionState
-    @Published private(set) var loadState: GoogleCalendarLoadState = .idle
+    @Published private(set) var loadState: GoogleCalendarLoadState = .idle {
+        didSet { visibleDays = nil }
+    }
+    private var visibleDays: (today: Date, cells: [CalendarDayCell])?
     @Published private(set) var lastErrorMessage: String?
     @Published private(set) var isMutatingEvent = false
 
     private let oauth: GoogleOAuthService
     private let apiClient: GoogleCalendarAPIClient
     private var refreshTask: Task<Void, Never>?
+    private var refreshingMonth: Date?
+    private var connectionRevision = 0
     private var lastLoadedMonth: Date?
     private var didCheckStoredCredential = false
     private var emptyMonthDaysCache: [String: [CalendarDayCell]] = [:]
@@ -56,6 +61,7 @@ final class GoogleCalendarStore: ObservableObject {
             return
         }
 
+        connectionRevision += 1
         connectionState = .signingIn
         lastErrorMessage = nil
         Task {
@@ -75,8 +81,10 @@ final class GoogleCalendarStore: ObservableObject {
     }
 
     func signOut() {
+        connectionRevision += 1
         refreshTask?.cancel()
         refreshTask = nil
+        refreshingMonth = nil
         oauth.signOut()
         connectionState = oauth.isConfigured ? .signedOut : .missingConfiguration
         loadState = .idle
@@ -97,19 +105,22 @@ final class GoogleCalendarStore: ObservableObject {
 
         let calendar = Calendar.current
         let monthStart = calendar.startOfMonth(for: month)
+        if !force && refreshingMonth == monthStart { return }
         if !force,
-           let lastLoadedMonth,
-           calendar.isDate(lastLoadedMonth, equalTo: monthStart, toGranularity: .month),
-           case .loaded = loadState {
+           case .loaded(let snapshot) = loadState,
+           calendar.isDate(snapshot.monthAnchor, equalTo: monthStart, toGranularity: .month),
+           Date().timeIntervalSince(snapshot.updatedAt) < 60 {
             return
         }
 
         refreshTask?.cancel()
-        let previous = loadState.snapshot
+        refreshingMonth = monthStart
+        let previous = loadState.snapshot.flatMap { $0.monthAnchor == monthStart ? $0 : nil }
         loadState = .loading(previous: previous)
         lastErrorMessage = nil
 
         refreshTask = Task {
+            defer { if !Task.isCancelled { refreshingMonth = nil } }
             do {
                 let snapshot = try await apiClient.fetchMonth(containing: monthStart, calendar: calendar)
                 await MainActor.run {
@@ -136,12 +147,19 @@ final class GoogleCalendarStore: ObservableObject {
             return emptyMonthDays(for: monthStart, calendar: calendar)
         }
 
-        return snapshot.dayCells(for: month)
+        let today = calendar.startOfDay(for: Date())
+        if let visibleDays, visibleDays.today == today { return visibleDays.cells }
+        let cells = snapshot.dayCells(for: month, calendar: calendar)
+        visibleDays = (today, cells)
+        return cells
     }
 
     func events(for day: Date) -> [GoogleCalendarEventOccurrence] {
         guard let snapshot = loadState.snapshot else {
             return []
+        }
+        if let cell = visibleDays?.cells.first(where: { Calendar.current.isDate($0.date, inSameDayAs: day) }) {
+            return cell.events
         }
         return snapshot.events(for: day)
     }
@@ -157,28 +175,28 @@ final class GoogleCalendarStore: ObservableObject {
         if !force,
            let lastLoadedMonth,
            calendar.isDate(lastLoadedMonth, equalTo: monthStart, toGranularity: .month),
-           let snapshot = loadState.snapshot {
+           case .loaded(let snapshot) = loadState,
+           Date().timeIntervalSince(snapshot.updatedAt) < 60 {
             return snapshot
         }
 
-        let previous = loadState.snapshot
-        refreshTask?.cancel()
-        refreshTask = nil
-        loadState = .loading(previous: previous)
-        lastErrorMessage = nil
-
+        // Reading a different month for chat must not replace or cancel the visible month.
+        let revision = connectionRevision
         do {
             let snapshot = try await apiClient.fetchMonth(containing: monthStart, calendar: calendar)
-            lastLoadedMonth = monthStart
-            loadState = .loaded(snapshot)
+            try Task.checkCancellation()
+            guard revision == connectionRevision, connectionState == .signedIn else {
+                throw GoogleCalendarToolError.notConnected
+            }
             return snapshot
         } catch {
-            handleLoadFailure(error, previous: previous)
-            if Self.requiresReconnect(error) {
+            if revision == connectionRevision, Self.requiresReconnect(error) {
+                refreshTask?.cancel()
+                refreshingMonth = nil
+                handleLoadFailure(error, previous: loadState.snapshot)
                 throw GoogleCalendarToolError.notConnected
-            } else {
-                throw error
             }
+            throw error
         }
     }
 
@@ -272,12 +290,12 @@ final class GoogleCalendarStore: ObservableObject {
             let observed = try await apiClient.personalEventResource(calendarID: calendarID, eventID: eventID)
             if operation == .calendarDelete {
                 guard observed == nil || observed?["status"] == .string("cancelled") else { throw CapabilityHandlerError.readbackMismatch("event_delete") }
-                refreshMonth(containing: lastLoadedMonth ?? Date(), force: true)
+                refreshMonth(containing: refreshingMonth ?? lastLoadedMonth ?? Date(), force: true)
                 return ["targetId": .string(target), "state": .string("deleted")]
             }
             guard let observed else { throw CapabilityHandlerError.readbackMismatch("event_edit") }
             try PersonalCalendarEditing.verify(patch: patch, observed: observed)
-            refreshMonth(containing: lastLoadedMonth ?? Date(), force: true)
+            refreshMonth(containing: refreshingMonth ?? lastLoadedMonth ?? Date(), force: true)
             return try personalEventSnapshot(observed, target: target, calendarID: calendarID)
         }
         return try personalEventSnapshot(before, target: target, calendarID: calendarID)
@@ -384,9 +402,8 @@ final class GoogleCalendarStore: ObservableObject {
         guard Self.capabilityEventMatches(observed, draft: draft) else {
             throw CapabilityHandlerError.readbackMismatch("calendar.idempotency")
         }
-        if let refreshed = try? await apiClient.fetchMonth(containing: draftStart) {
-            lastLoadedMonth = Calendar.current.startOfMonth(for: draftStart)
-            loadState = .loaded(refreshed)
+        if let visibleMonth = refreshingMonth ?? lastLoadedMonth {
+            refreshMonth(containing: visibleMonth, force: true)
         }
         return observed
     }
@@ -432,7 +449,7 @@ final class GoogleCalendarStore: ObservableObject {
     }
 
     private func emptyMonthDays(for monthStart: Date, calendar: Calendar) -> [CalendarDayCell] {
-        let cacheKey = Self.monthCacheKey(for: monthStart, calendar: calendar)
+        let cacheKey = Self.monthCacheKey(for: monthStart, calendar: calendar) + Self.dayIdentifier(for: Date(), calendar: calendar)
         if let cached = emptyMonthDaysCache[cacheKey] {
             return cached
         }
@@ -454,6 +471,7 @@ final class GoogleCalendarStore: ObservableObject {
                 events: []
             )
         }
+        if emptyMonthDaysCache.count >= 3 { emptyMonthDaysCache.removeAll(keepingCapacity: true) }
         emptyMonthDaysCache[cacheKey] = days
         return days
     }

@@ -70,4 +70,25 @@ body.assets-fullscreen .hp-voice-lane{display:none!important}body.assets-fullscr
 
 .assets-toolbar{flex-direction:row;flex-wrap:nowrap;align-items:center;overflow-x:auto;overflow-y:hidden;gap:6px;padding:7px 8px;margin-bottom:8px;scrollbar-width:thin}.assets-toolbar-primary,.assets-toolbar-filters{display:contents}.assets-search-field{flex:0 0 clamp(120px,18vw,200px);min-width:120px;box-sizing:border-box}.assets-toolbar-actions,.assets-sort-controls,.assets-thumbnail-control{flex-shrink:0}.assets-toolbar select{max-width:110px}.assets-toolbar .assets-sort-direction{min-width:32px}.assets-root .assets-thumbnail-size{width:74px}.assets-toolbar-actions{margin-left:0}
 
+.assets-toolbar{container-type:inline-size}
+.assets-toolbar:has(.assets-filter-toggle) .assets-search-field{flex:1 1 200px;max-width:200px}
+.assets-toolbar button[data-action="clearFilters"]{flex:none}
+.assets-toolbar:has(.assets-filter-toggle) button[data-action="clearFilters"]{width:24px;font-size:16px;padding:0}
+.assets-toolbar .assets-filter-toggle{flex:none;margin-left:auto}
+.assets-filter-toggle b:not([hidden]){font-size:10px;color:#14202d;background:#afcdff;border-radius:8px;padding:1px 5px}
+.assets-filter-dialog{box-sizing:border-box;width:min(344px,calc(100vw - 24px));padding:12px 16px 16px;max-height:calc(100vh - 24px);overflow:auto;color:#eef1f6;background:#181b20;border:1px solid #ffffff24;box-shadow:0 14px 32px #0009;border-radius:14px}
+.assets-filter-dialog::backdrop{background:#0007}
+.assets-filter-dialog header{display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:600;margin-bottom:10px}
+.assets-filter-dialog header button{font-size:17px;width:28px;height:28px}
+.assets-filter-dialog .assets-toolbar-filters{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 16px;font-size:12px;color:#bdc6d5}
+.assets-filter-dialog .assets-more-filters,.assets-filter-dialog select,.assets-filter-dialog .assets-thumbnail-control{min-width:0;max-width:none;width:100%}
+.assets-filter-dialog .assets-thumbnail-size{flex:1;min-width:0}
+.assets-filter-dialog .assets-sort-direction{flex:none}
+@container (max-width:640px){
+  .assets-toolbar-actions{gap:3px}
+  .assets-toolbar [data-action=add] span,.assets-filter-toggle span,.assets-toolbar-divider{display:none}
+  .assets-toolbar [data-action=add]{width:32px;padding:0}
+  .assets-toolbar .assets-filter-toggle{padding:0 6px;gap:3px}
+}
+
 .assets-root .assets-footer .assets-trash-selection{flex:none;height:24px;padding:0 10px;border-radius:6px;font-size:11px;border-color:#bd849366;background:#bd84931a;color:#f2c0cb}.assets-root .assets-footer .assets-trash-selection:hover,.assets-root .assets-footer .assets-trash-selection:focus-visible{background:#67334299;border-color:#ffacb8;color:#fff0f3;outline:0}.assets-footer .assets-trash-selection[hidden],.has-preview .assets-footer .assets-trash-selection{display:none}

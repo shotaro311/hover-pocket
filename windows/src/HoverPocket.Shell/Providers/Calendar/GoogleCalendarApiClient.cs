@@ -39,30 +39,51 @@ internal sealed class GoogleCalendarApiClient
         _oauth = oauth;
     }
 
-    public async Task<CalendarSnapshot> FetchMonthAsync(
+    public Task<CalendarSnapshot> FetchMonthAsync(
         DateTimeOffset monthAnchor,
         CancellationToken cancellationToken = default)
     {
         var firstDay = CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
         var range = CalendarDateMath.VisibleGridRange(monthAnchor.LocalDateTime, firstDay);
-        return await WithAuthorizedRetryAsync(async accessToken =>
+        return FetchWindowAsync(monthAnchor, range.Start, range.End, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<CalendarSource>> FetchSourcesAsync(CancellationToken cancellationToken) =>
+        WithAuthorizedRetryAsync(token => FetchCalendarSourcesAsync(token, cancellationToken), cancellationToken);
+
+    public Task<CalendarSnapshot> FetchWindowAsync(
+        DateTimeOffset monthAnchor, DateTimeOffset start, DateTimeOffset end, CancellationToken cancellationToken)
+    {
+        return WithAuthorizedRetryAsync(async accessToken =>
         {
             var sources = await FetchCalendarSourcesAsync(accessToken, cancellationToken);
             var selectedSources = sources.Where(source => !string.IsNullOrWhiteSpace(source.Id)).ToArray();
-            var events = new List<CalendarEventOccurrence>();
-            foreach (var source in selectedSources)
-            {
-                events.AddRange(await FetchEventsAsync(source, accessToken, range.Start, range.End, cancellationToken));
-            }
+            var events = await FetchSelectedAsync(selectedSources, source =>
+                FetchEventsAsync(source, accessToken, start, end, cancellationToken), cancellationToken);
 
             return new CalendarSnapshot(
                 selectedSources,
                 events.OrderBy(item => item.Start).ToArray(),
-                range.Start,
-                range.End,
+                start,
+                end,
                 new DateTimeOffset(CalendarDateMath.StartOfMonth(monthAnchor.LocalDateTime)),
                 DateTimeOffset.UtcNow);
         }, cancellationToken);
+    }
+
+    internal static async Task<IEnumerable<CalendarEventOccurrence>> FetchSelectedAsync(
+        CalendarSource[] sources, Func<CalendarSource, Task<IReadOnlyList<CalendarEventOccurrence>>> read,
+        CancellationToken cancellationToken)
+    {
+        // Preserve source order for ties. Pages of a single calendar still load sequentially.
+        using var slots = new SemaphoreSlim(3);
+        var results = await Task.WhenAll(sources.Select(async source =>
+        {
+            await slots.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try { return await read(source).ConfigureAwait(false); }
+            finally { slots.Release(); }
+        })).ConfigureAwait(false);
+        return results.SelectMany(items => items);
     }
 
     public async Task<CalendarEventOccurrence> CreateEventAsync(

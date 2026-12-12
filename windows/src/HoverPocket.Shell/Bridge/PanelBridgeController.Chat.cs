@@ -8,13 +8,14 @@ internal sealed partial class PanelBridgeController
     private InlineChatController? _inlineChat;
     internal InlineChatController InlineChat => _inlineChat ??= AttachChat(CreateChatCoordinator());
     internal bool KeepPanelForChat => _inlineChat?.KeepOpen == true;
-    internal double ChatHeight => _inlineChat?.Folded == true ? 42 : _inlineChat?.Expanded == true ? 300 : 126;
+    internal double ChatHeight => (_inlineChat?.Folded ?? CurrentSettings.ChatFolded) ? 42 : _inlineChat?.Expanded == true ? 300 : 126;
     internal event Action? ChatLayoutChanged;
     internal ICodexVoiceDynamicToolRuntime ChatToolsForVerify => _chatTools;
     private InlineChatController AttachChat(CodexChatCoordinator coordinator)
     {
         coordinator.RestoreOptions(CurrentSettings.ChatModel, CurrentSettings.ChatEffort);
         var chat = new InlineChatController(coordinator, LoginChatAsync);
+        chat.SetFolded(CurrentSettings.ChatFolded);
         chat.Changed += () => _ = PostPanelEventOnUiThreadAsync("chat.stateChanged", chat.State());
         chat.LayoutChanged += () => { ChatLayoutChanged?.Invoke(); _ = PostStateEventOnUiThreadAsync("state.changed"); };
         return chat;
@@ -39,7 +40,17 @@ internal sealed partial class PanelBridgeController
         register("chat.menu", (p, _) => { InlineChat.MenuOpen = ReadRequiredBool(p, "open"); return Task.FromResult<object?>(new { ok = true }); });
         register("chat.focus", (p, _) => { InlineChat.Focused = ReadRequiredBool(p, "focused"); return Task.FromResult<object?>(new { ok = true }); });
         register("chat.expand", (p, _) => { InlineChat.SetExpanded(ReadRequiredBool(p, "expanded")); return Task.FromResult<object?>(InlineChat.State()); });
-        register("chat.fold", (p, _) => { InlineChat.SetFolded(ReadRequiredBool(p, "folded")); return Task.FromResult<object?>(InlineChat.State()); });
+        register("chat.fold", (p, _) => {
+            var folded = ReadRequiredBool(p, "folded");
+            if (CurrentSettings.ChatFolded != folded)
+            {
+                var updated = CurrentSettings.Clone();
+                updated.ChatFolded = folded;
+                SaveSettings(updated);
+            }
+            InlineChat.SetFolded(folded);
+            return Task.FromResult<object?>(InlineChat.State());
+        });
         register("chat.send", (p, _) => { InlineChat.Send(ReadRequiredString(p, "text")); return Task.FromResult<object?>(InlineChat.State()); });
         register("chat.stop", async (_, _) => { await InlineChat.StopAsync(); return InlineChat.State(); });
         register("chat.new", (_, _) => { InlineChat.Select(null); return Task.FromResult<object?>(InlineChat.State()); });

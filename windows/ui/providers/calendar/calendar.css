@@ -62,7 +62,7 @@
 .hp-calendar-month-header {
   display: grid;
   height: 30px;
-  grid-template-columns: 30px minmax(0, 1fr) 30px;
+  grid-template-columns: 30px minmax(0, 1fr) auto 30px;
   align-items: center;
   gap: 8px;
 }
@@ -93,6 +93,13 @@
   background: transparent;
   font-size: calc(18px * var(--hp-text-scale));
   line-height: 1;
+}
+
+.hp-calendar-month-header [data-today] {
+  width: auto;
+  padding: 0 7px;
+  border: 1px solid var(--hp-line);
+  font-size: calc(11px * var(--hp-text-scale));
 }
 
 .hp-calendar-month-header button:hover,
@@ -376,16 +383,7 @@
   display: flex;
   min-height: 22px;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.hp-calendar-detail-footer span {
-  overflow: hidden;
-  color: var(--hp-danger);
-  font-size: calc(9px * var(--hp-text-scale));
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  justify-content: flex-end;
 }
 
 .hp-calendar-detail-footer button {
@@ -401,12 +399,59 @@
   color: rgba(255, 255, 255, 0.68);
 }
 
+.hp-calendar[data-detail-mode="editor"] .hp-calendar-schedule {
+  display: flex;
+}
+
+.hp-calendar[data-detail-mode="editor"] :is(.hp-calendar-month-pane, .hp-calendar-divider),
+.hp-calendar[data-detail-mode="editor"] .hp-weather {
+  display: none;
+}
+
+.hp-calendar[data-detail-mode="editor"] .hp-calendar-schedule {
+  grid-row: 1 / -1;
+}
+
+.hp-calendar[data-detail-mode="editor"] .hp-calendar-detail {
+  width: 100%;
+}
+
 .hp-calendar-editor {
   display: grid;
   min-height: 0;
-  gap: 7px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 7px 10px;
   overflow: auto;
+  font-size: calc(12px * var(--hp-text-scale));
 }
+
+.hp-calendar-editor :is(header, [data-title], [data-location], textarea, .hp-calendar-notice, .hp-calendar-editor-actions) {
+  grid-column: 1 / -1;
+}
+
+.hp-calendar-editor .hp-calendar-time input {
+  flex: 1;
+  min-width: 0;
+}
+
+.hp-calendar-editor-actions {
+  position: sticky;
+  bottom: 0;
+  align-items: center;
+  padding-block: 4px;
+  background: var(--hp-panel, #101215);
+}
+
+.hp-calendar-editor-actions [type="submit"] {
+  background: #92e1c9;
+  color: #10211e;
+  font-weight: 700;
+}
+
+.hp-calendar-editor-actions [data-cancel] { margin-left: auto; }
+.hp-calendar-editor-actions [data-delete] { color: var(--hp-danger); }
+.hp-calendar-editor-actions button:disabled { opacity: .55; }
 
 .hp-calendar-editor header {
   color: rgba(255, 255, 255, 0.88);

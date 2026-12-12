@@ -1,3 +1,4 @@
+using HoverPocket.Shell.Configuration;
 using System.Collections.Specialized;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -26,6 +27,8 @@ internal sealed class ClipboardHistoryStore
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
+    private bool _preserveHistory;
+    private readonly HashSet<string> _obsoleteImages = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
     private readonly Func<DateTimeOffset> _clock;
     private readonly List<ClipboardTextHistoryItem> _textItems = [];
@@ -33,7 +36,7 @@ internal sealed class ClipboardHistoryStore
 
     public ClipboardHistoryStore(string? storageDirectory = null, Func<DateTimeOffset>? clock = null)
     {
-        StorageDirectory = storageDirectory ?? DefaultStorageDirectory();
+        StorageDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(storageDirectory ?? DefaultStorageDirectory()));
         HistoryPath = Path.Combine(StorageDirectory, "history.json");
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
         Load();
@@ -68,31 +71,30 @@ internal sealed class ClipboardHistoryStore
         }
     }
 
-    public void CaptureCurrentClipboard(string source, bool imagesOnly = false)
+    public async Task CaptureCurrentClipboardAsync(string source, bool importOnly, Func<bool> isCurrent)
     {
         try
         {
-            WithClipboardRetry(() =>
+            await WithClipboardRetryAsync(() =>
             {
-                if (!imagesOnly && WpfClipboard.ContainsText(WpfTextDataFormat.UnicodeText))
-                {
-                    var text = WpfClipboard.GetText(WpfTextDataFormat.UnicodeText);
-                    AddText(text, source);
-                }
-
-                if (WpfClipboard.ContainsImage())
-                {
-                    var image = WpfClipboard.GetImage();
-                    if (image is not null)
-                    {
-                        AddImage(image, source);
-                    }
-                }
+                if (!isCurrent()) return;
+                var text = !importOnly && WpfClipboard.ContainsText(WpfTextDataFormat.UnicodeText)
+                    ? WpfClipboard.GetText(WpfTextDataFormat.UnicodeText) : null;
+                var image = WpfClipboard.ContainsImage() ? WpfClipboard.GetImage() : null;
+                if (!isCurrent()) return;
+                if (text is not null) AddText(text, source);
+                if (image is null) return;
+                if (importOnly) ImageCopied?.Invoke(EncodePng(image), _clock());
+                else AddImage(image, source);
             });
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException)
         {
-            SetLastError("Clipboard could not be read. It may be locked by another app.");
+            if (isCurrent()) SetLastError("Clipboard could not be read. It may be locked by another app.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SetLastError("Clipboard history could not be saved.");
         }
     }
 
@@ -143,7 +145,7 @@ internal sealed class ClipboardHistoryStore
             {
                 var existing = _imageItems[existingIndex].Clone();
                 _imageItems.RemoveAt(existingIndex);
-                if (File.Exists(ImagePath(existing)))
+                if (IsManagedImage(ImagePath(existing)))
                 {
                     existing.CreatedAt = _clock();
                     _imageItems.Insert(0, existing);
@@ -155,7 +157,8 @@ internal sealed class ClipboardHistoryStore
             EnsureDirectory();
             var id = Guid.NewGuid();
             var fileName = $"{id:N}.png";
-            File.WriteAllBytes(Path.Combine(StorageDirectory, fileName), pngBytes);
+            using (var file = new FileStream(Path.Combine(StorageDirectory, fileName), FileMode.CreateNew, FileAccess.Write))
+                file.Write(pngBytes);
             _imageItems.Insert(0, new ClipboardImageHistoryItem
             {
                 Id = id,
@@ -171,7 +174,7 @@ internal sealed class ClipboardHistoryStore
         }
     }
 
-    public bool CopyText(Guid id)
+    public async Task<bool> CopyTextAsync(Guid id)
     {
         ClipboardTextHistoryItem? item;
         lock (_gate)
@@ -184,12 +187,12 @@ internal sealed class ClipboardHistoryStore
             return false;
         }
 
-        WithClipboardRetry(() => WpfClipboard.SetText(item.Text, WpfTextDataFormat.UnicodeText));
+        await WithClipboardRetryAsync(() => WpfClipboard.SetText(item.Text, WpfTextDataFormat.UnicodeText));
         PromoteText(id);
         return true;
     }
 
-    public bool CopyImage(Guid id)
+    public async Task<bool> CopyImageAsync(Guid id)
     {
         ClipboardImageHistoryItem? item;
         lock (_gate)
@@ -208,7 +211,7 @@ internal sealed class ClipboardHistoryStore
             return false;
         }
 
-        WithClipboardRetry(() => WpfClipboard.SetImage(image));
+        await WithClipboardRetryAsync(() => WpfClipboard.SetImage(image));
         PromoteImage(id);
         return true;
     }
@@ -219,7 +222,7 @@ internal sealed class ClipboardHistoryStore
         {
             foreach (var image in _imageItems.Where(item => !item.Favorite).ToArray())
             {
-                TryDeleteFile(ImagePath(image));
+                _obsoleteImages.Add(ImagePath(image));
             }
 
             _textItems.RemoveAll(item => !item.Favorite);
@@ -241,6 +244,7 @@ internal sealed class ClipboardHistoryStore
                 }
 
                 text.Favorite = !text.Favorite;
+                TrimTextLocked();
                 SaveHistoryLocked();
                 return true;
             }
@@ -252,6 +256,7 @@ internal sealed class ClipboardHistoryStore
             }
 
             image.Favorite = !image.Favorite;
+            TrimImagesLocked();
             SaveHistoryLocked();
             return true;
         }
@@ -279,7 +284,7 @@ internal sealed class ClipboardHistoryStore
             }
 
             _imageItems.Remove(image);
-            TryDeleteFile(ImagePath(image));
+            _obsoleteImages.Add(ImagePath(image));
             SaveHistoryLocked();
             return true;
         }
@@ -438,31 +443,30 @@ internal sealed class ClipboardHistoryStore
     {
         lock (_gate)
         {
-            if (!File.Exists(HistoryPath))
-            {
-                return;
-            }
-
             try
             {
                 var metadata = JsonSerializer.Deserialize<ClipboardHistoryMetadata>(File.ReadAllText(HistoryPath), JsonOptions)
-                    ?? new ClipboardHistoryMetadata();
+                    ?? throw new JsonException();
                 _textItems.Clear();
+                _preserveHistory = metadata.TextItems?.Any(item => item is null) == true
+                    || metadata.ImageItems?.Any(item => item is null) == true;
                 _textItems.AddRange(NormalizeText(metadata.TextItems));
                 TrimTextLocked();
                 _imageItems.Clear();
-                _imageItems.AddRange(NormalizeImages(metadata.ImageItems).Where(item => File.Exists(ImagePath(item))));
+                _imageItems.AddRange(NormalizeImages(metadata.ImageItems).Where(item => IsManagedImage(ImagePath(item))));
                 TrimImagesLocked();
-                LastErrorMessage = null;
+                LastErrorMessage = _preserveHistory ? "一部の履歴を読み込めません。元のファイルを保護しています。" : null;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return;
             }
             catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
             {
                 _textItems.Clear();
                 _imageItems.Clear();
-                const string message = "Clipboard history could not be loaded. Defaults were restored.";
-                LastErrorMessage = message;
-                TrySaveHistoryLocked();
-                LastErrorMessage = message;
+                _preserveHistory = true;
+                LastErrorMessage = "Clipboard history could not be loaded. The original file has been kept.";
             }
         }
     }
@@ -475,19 +479,12 @@ internal sealed class ClipboardHistoryStore
             TextItems = _textItems.Select(item => item.Clone()).ToList(),
             ImageItems = _imageItems.Select(item => item.Clone()).ToList()
         };
-        File.WriteAllText(HistoryPath, JsonSerializer.Serialize(metadata, JsonOptions));
+        RecoverableJsonFile.Write(HistoryPath, metadata, JsonOptions, ref _preserveHistory);
+        foreach (var path in _obsoleteImages)
+            if (!_imageItems.Any(item => StringComparer.OrdinalIgnoreCase.Equals(ImagePath(item), path)))
+                TryDeleteFile(path);
+        _obsoleteImages.Clear();
         LastErrorMessage = null;
-    }
-
-    private void TrySaveHistoryLocked()
-    {
-        try
-        {
-            SaveHistoryLocked();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
     }
 
     private void TrimTextLocked()
@@ -497,7 +494,8 @@ internal sealed class ClipboardHistoryStore
             return;
         }
 
-        while (_textItems.Count > MaxTextItems)
+        var regular = _textItems.Count(item => !item.Favorite);
+        while (regular-- > MaxTextItems)
         {
             var removeIndex = _textItems.FindLastIndex(item => !item.Favorite);
             if (removeIndex < 0)
@@ -516,7 +514,8 @@ internal sealed class ClipboardHistoryStore
             return;
         }
 
-        while (_imageItems.Count > MaxImageItems)
+        var regular = _imageItems.Count(item => !item.Favorite);
+        while (regular-- > MaxImageItems)
         {
             var removeIndex = _imageItems.FindLastIndex(item => !item.Favorite);
             if (removeIndex < 0)
@@ -526,7 +525,7 @@ internal sealed class ClipboardHistoryStore
 
             var removed = _imageItems[removeIndex];
             _imageItems.RemoveAt(removeIndex);
-            TryDeleteFile(ImagePath(removed));
+            _obsoleteImages.Add(ImagePath(removed));
         }
     }
 
@@ -538,7 +537,7 @@ internal sealed class ClipboardHistoryStore
         try
         {
             var path = ImagePath(item);
-            if (!File.Exists(path)) return null;
+            if (!IsManagedImage(path)) return null;
             if (!thumbnail) return $"data:image/png;base64,{Convert.ToBase64String(File.ReadAllBytes(path))}";
             using var stream = File.OpenRead(path);
             var image = new BitmapImage(); image.BeginInit(); image.CacheOption = BitmapCacheOption.OnLoad;
@@ -557,7 +556,7 @@ internal sealed class ClipboardHistoryStore
     private BitmapSource? LoadBitmap(ClipboardImageHistoryItem item)
     {
         var path = ImagePath(item);
-        if (!File.Exists(path))
+        if (!IsManagedImage(path))
         {
             return null;
         }
@@ -598,6 +597,7 @@ internal sealed class ClipboardHistoryStore
     {
         foreach (var item in items ?? [])
         {
+            if (item is null) continue;
             if (item.Id == Guid.Empty || string.IsNullOrWhiteSpace(item.Text))
             {
                 continue;
@@ -612,8 +612,12 @@ internal sealed class ClipboardHistoryStore
     {
         foreach (var item in items ?? [])
         {
+            if (item is null) continue;
             if (item.Id == Guid.Empty
-                || string.IsNullOrWhiteSpace(item.FileName)
+                || string.IsNullOrEmpty(item.FileName)
+                || item.FileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+                || !string.Equals(Path.GetExtension(item.FileName), ".png", StringComparison.OrdinalIgnoreCase)
+                || item.FileName.Length == 4
                 || string.IsNullOrWhiteSpace(item.ContentHash))
             {
                 continue;
@@ -625,14 +629,23 @@ internal sealed class ClipboardHistoryStore
 
     private void EnsureDirectory()
     {
-        Directory.CreateDirectory(StorageDirectory);
+        if ((Directory.CreateDirectory(StorageDirectory).Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Clipboard history directory is a link.");
     }
 
-    private static void TryDeleteFile(string path)
+    internal bool IsManagedImage(string path)
+    {
+        var file = new FileInfo(path);
+        return string.Equals(file.DirectoryName, StorageDirectory, StringComparison.OrdinalIgnoreCase)
+            && (new DirectoryInfo(StorageDirectory).Attributes & FileAttributes.ReparsePoint) == 0
+            && file.Exists && (file.Attributes & FileAttributes.ReparsePoint) == 0;
+    }
+
+    private void TryDeleteFile(string path)
     {
         try
         {
-            if (File.Exists(path))
+            if (IsManagedImage(path))
             {
                 File.Delete(path);
             }
@@ -642,7 +655,7 @@ internal sealed class ClipboardHistoryStore
         }
     }
 
-    private static void WithClipboardRetry(Action action)
+    internal static async Task WithClipboardRetryAsync(Action action)
     {
         Exception? last = null;
         for (var attempt = 0; attempt < 8; attempt++)
@@ -655,7 +668,8 @@ internal sealed class ClipboardHistoryStore
             catch (Exception ex) when (ex is COMException or InvalidOperationException)
             {
                 last = ex;
-                Thread.Sleep(80);
+                // Resume on the original STA dispatcher without blocking the panel.
+                if (attempt < 7) await Task.Delay(80);
             }
         }
 

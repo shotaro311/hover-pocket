@@ -5,9 +5,20 @@ namespace HoverPocket.Assets;
 
 public sealed partial class AssetStore
 {
-    public Task<AssetPage> QueryAsync(AssetQuery query, CancellationToken token = default) => QueryCoreAsync(query, null, token);
-    public async Task<bool> MatchesAsync(AssetQuery query, string id) => (await QueryCoreAsync(query with { Offset = 0, Limit = 1 }, id, CancellationToken.None)).Total > 0;
-    private async Task<AssetPage> QueryCoreAsync(AssetQuery query, string? selectedId, CancellationToken token)
+    public async Task<bool> MatchesAsync(AssetQuery query, string id)
+    {
+        AssetFormat.ValidateQuery(query);
+        await Ready;
+        if (RecoveryWarning is not null) return false;
+        return await ReadAsync(db =>
+        {
+            var (clause, args) = QueryFilter(query);
+            args.Add(("selected", id));
+            return Convert.ToInt64(Scalar(db, $"SELECT EXISTS(SELECT 1 FROM assets a WHERE a.id=$selected AND {clause})", args.ToArray())) != 0;
+        });
+    }
+
+    public async Task<AssetPage> QueryAsync(AssetQuery query, CancellationToken token = default)
     {
         AssetFormat.ValidateQuery(query);
         await Ready;
@@ -15,7 +26,6 @@ public sealed partial class AssetStore
         return await ReadAsync(db =>
         {
             var (clause, args) = QueryFilter(query);
-            if (selectedId is not null) { clause += " AND a.id=$selected"; args.Add(("selected", selectedId)); }
             var total = Convert.ToInt64(Scalar(db, $"SELECT count(*) FROM assets a WHERE {clause}", args.ToArray()));
             args.Add(("limit", Math.Clamp(query.Limit, 1, 200))); args.Add(("offset", Math.Max(0, query.Offset)));
             var assets = ReadAssets(db, $"SELECT a.* FROM assets a WHERE {clause} ORDER BY {QueryOrder(query)} LIMIT $limit OFFSET $offset", args.ToArray());
@@ -88,13 +98,23 @@ public sealed partial class AssetStore
         while (reader.Read()) list.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(3), reader.GetString(4), reader.GetString(5), reader.GetInt64(6),
             reader.GetString(7), reader.GetBoolean(8), reader.GetBoolean(9), reader.GetBoolean(10), [], []));
         reader.Close();
-        for (var i = 0; i < list.Count; i++)
+        var memberships = new Dictionary<string, (List<string> Folders, List<string> Tags)>();
+        foreach (var chunk in list.Chunk(200))
         {
-            using var membership = Command(db, "SELECT c.id,c.type FROM categories c JOIN memberships m ON m.category=c.id WHERE m.asset=$id", ("id", list[i].Id));
-            using var rows = membership.ExecuteReader(); var folders = new List<string>(); var tags = new List<string>();
-            while (rows.Read()) (rows.GetString(1) == "folder" ? folders : tags).Add(rows.GetString(0));
-            list[i] = list[i] with { FolderIds = folders.ToArray(), TagIds = tags.ToArray() };
+            var ids = chunk.Select((asset, i) => (Key: "id" + i, Value: (object?)asset.Id)).ToArray();
+            var keys = string.Join(",", ids.Select(pair => "$" + pair.Key));
+            using var membership = Command(db, $"SELECT m.asset,c.id,c.type FROM memberships m JOIN categories c ON c.id=m.category WHERE m.asset IN ({keys})", ids);
+            using var rows = membership.ExecuteReader();
+            while (rows.Read())
+            {
+                var id = rows.GetString(0);
+                if (!memberships.TryGetValue(id, out var group)) memberships[id] = group = ([], []);
+                (rows.GetString(2) == "folder" ? group.Folders : group.Tags).Add(rows.GetString(1));
+            }
         }
+        for (var i = 0; i < list.Count; i++)
+            if (memberships.TryGetValue(list[i].Id, out var group))
+                list[i] = list[i] with { FolderIds = group.Folders.ToArray(), TagIds = group.Tags.ToArray() };
         return list.ToArray();
     }
     private static Category[] Categories(SqliteConnection db, string type)

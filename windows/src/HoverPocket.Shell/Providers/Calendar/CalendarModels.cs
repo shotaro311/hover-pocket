@@ -92,7 +92,14 @@ internal sealed record CalendarSnapshot(
         DateTimeOffset? hoveredDate,
         DateTimeOffset? today = null)
     {
-        var day = RangeStart;
+        var first = RangeStart.LocalDateTime.Date;
+        var buckets = Enumerable.Range(0, 42).Select(_ => new List<CalendarEventOccurrence>()).ToArray();
+        foreach (var item in Events.OrderBy(e => e.Start))
+        {
+            var start = Math.Max(0, (item.Start.LocalDateTime.Date - first).Days);
+            for (var d = start; d < buckets.Length && item.End > new DateTimeOffset(first.AddDays(d)); d++)
+                buckets[d].Add(item);
+        }
         var cells = new List<CalendarDayCell>(42);
         var monthStart = CalendarDateMath.StartOfMonth(month.LocalDateTime);
         var selectedDay = selectedDate.LocalDateTime.Date;
@@ -101,7 +108,8 @@ internal sealed record CalendarSnapshot(
 
         for (var index = 0; index < 42; index++)
         {
-            var local = day.LocalDateTime.Date;
+            var local = first.AddDays(index);
+            var day = new DateTimeOffset(local);
             cells.Add(new CalendarDayCell(
                 CalendarDateMath.DayIdentifier(local),
                 day,
@@ -110,8 +118,7 @@ internal sealed record CalendarSnapshot(
                 local == todayLocal,
                 local == selectedDay,
                 hoveredDay is not null && local == hoveredDay,
-                EventsForDay(day)));
-            day = day.AddDays(1);
+                buckets[index]));
         }
 
         return cells;
@@ -120,7 +127,7 @@ internal sealed record CalendarSnapshot(
     public IReadOnlyList<CalendarEventOccurrence> EventsForDay(DateTimeOffset day)
     {
         var dayStart = new DateTimeOffset(day.LocalDateTime.Date);
-        var dayEnd = dayStart.AddDays(1);
+        var dayEnd = new DateTimeOffset(dayStart.LocalDateTime.AddDays(1));
         return Events
             .Where(item => item.Intersects(dayStart, dayEnd))
             .OrderBy(item => item.Start)
@@ -154,7 +161,8 @@ internal sealed record CalendarProviderState(
     IReadOnlyList<CalendarDayCell> DayCells,
     IReadOnlyList<CalendarEventOccurrence> SelectedEvents,
     DateTimeOffset? UpdatedAt,
-    CalendarSetupInstructions Setup);
+    CalendarSetupInstructions Setup,
+    bool MutationSucceeded = false);
 
 internal static class CalendarDateMath
 {

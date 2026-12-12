@@ -222,7 +222,7 @@ internal sealed class VoiceLibraryCapabilities(AssetStore store, Func<CaptureCon
                 if (saved.Error is not null || saved.AssetIds.Length == 0) throw new VoiceLibraryException("recording_save_failed");
                 var assets = new List<object>();
                 foreach (var assetId in saved.AssetIds) assets.Add(await SavedAsync(assetId));
-                return Json(new { ok = true, recording = false, assets });
+                return Json(new { ok = true, recording = false, assets, warning = saved.Warning });
             case "library_search":
                 await FolderAsync(Text(args, "folderId"));
                 var page = await store.QueryAsync(new AssetQuery(Text: Text(args, "text") ?? "", View: Flag(args, "trash") ? "trash" : Flag(args, "favorites") ? "favorites" : "recent", Kind: Text(args, "kind"),

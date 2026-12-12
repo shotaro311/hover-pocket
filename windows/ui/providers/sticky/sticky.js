@@ -44,9 +44,11 @@ export function renderStickyProvider(options) {
   void refreshState();
   return {
     refresh: refreshState,
-    dispose() {
-      if (containerEl !== mountedContainer) {
-        return;
+    async dispose() {
+      if (containerEl !== mountedContainer) return;
+      if (draft && selectedNoteId) {
+        await finishEditing();
+        if (draft) return false;
       }
       void mountedRequest("panel.endTextInput").catch(() => {});
       containerEl = null;
@@ -79,6 +81,7 @@ async function send(method, params = undefined) {
 
 async function updateState(method, params = undefined) {
   const result = await send(method, params);
+  if (method === "sticky.update" && result?.updated === false) throw new Error("Note not saved");
   stickyState = result?.state ?? result;
   return result;
 }
@@ -152,6 +155,7 @@ function renderGridSizeButtons() {
     }, size.label);
     button.addEventListener("click", async () => {
       await finishEditing();
+      if (draft) return;
       stickyState = await send("sticky.setGridSize", { gridSize: size.id });
       render();
     });
@@ -195,6 +199,7 @@ function renderPreviewCard(note, index) {
 
   card.addEventListener("click", () => void beginEditing(note));
   card.addEventListener("keydown", (event) => {
+    if (event.target !== card || event.isComposing) return;
     if (event.key === "Enter") {
       event.preventDefault();
       void beginEditing(note);
@@ -416,10 +421,13 @@ function renderContextMenu() {
     swatch.addEventListener("click", async () => {
       menu = null;
       await finishEditing();
+      if (draft) return;
+      const current = stickyState.notes.find(item => item.id === note.id);
+      if (!current) return;
       await updateState("sticky.update", {
-        id: note.id,
-        title: note.title ?? "",
-        body: note.body ?? "",
+        id: current.id,
+        title: current.title ?? "",
+        body: current.body ?? "",
         color: color.id,
       });
       render();
@@ -509,6 +517,7 @@ function renderMenuButton(text, onClick, tone = "") {
 
 async function createNote(color) {
   await finishEditing();
+  if (draft) return;
   const result = await updateState("sticky.create", { color });
   const note = result?.note;
   if (note?.id) {
@@ -527,6 +536,7 @@ async function createNote(color) {
 async function beginEditing(note) {
   if (selectedNoteId && selectedNoteId !== note.id) {
     await finishEditing();
+    if (draft) return;
     note = stickyState.notes.find((candidate) => candidate.id === note.id) ?? note;
   }
 
@@ -541,7 +551,20 @@ async function beginEditing(note) {
   render();
 }
 
-async function finishEditing() {
+let savingNote = null;
+function finishEditing() {
+  savingNote ??= saveEditing().catch(() => {
+    const notice = containerEl?.querySelector("[role=alert]") ?? document.createElement("div");
+    notice.className = "sticky-error";
+    notice.setAttribute("role", "alert");
+    notice.textContent = tx("付箋を保存できません。入力内容は残っています。", "Could not save. Your draft is still here.");
+    containerEl?.prepend(notice);
+    return false;
+  }).finally(() => { savingNote = null; });
+  return savingNote;
+}
+
+async function saveEditing() {
   if (!selectedNoteId || !draft) {
     return true;
   }
@@ -554,13 +577,12 @@ async function finishEditing() {
     await updateState("sticky.discard", { id });
     pendingNewNoteIds.delete(id);
   } else {
-    await updateState("sticky.update", {
-      id,
-      title: draft.title,
-      body: draft.body,
-      color: draft.color,
-    });
+    const saved = { ...draft };
+    await updateState("sticky.update", saved);
     pendingNewNoteIds.delete(id);
+    if (draft && (draft.id !== id || draft.title !== saved.title || draft.body !== saved.body || draft.color !== saved.color)) {
+      return false;
+    }
   }
 
   selectedNoteId = null;
@@ -638,7 +660,7 @@ async function deleteNote(note) {
 }
 
 function handleEditorKeyDown(event) {
-  if (event.ctrlKey && event.key === "Enter") {
+  if (!event.isComposing && event.ctrlKey && event.key === "Enter") {
     event.preventDefault();
     void finishEditing();
   }

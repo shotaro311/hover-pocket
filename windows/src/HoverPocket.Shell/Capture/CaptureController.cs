@@ -223,7 +223,18 @@ internal sealed partial class CaptureController : IDisposable
             recorder.Dispose();
             if (recorder.VideoFrames == 0) throw new IOException("収録できた映像がありません。");
             CaptureFiles.MarkComplete(stage, [path], folder); var saved = await _files.ImportCompletedAsync(stage);
-            if (name is not null) await _store.UpdateAsync(saved, "rename", name);
+            if (name is not null && saved.Length > 0)
+            {
+                try
+                {
+                    if (!await _store.UpdateAsync(saved, "rename", name)) throw new IOException("rename_failed");
+                }
+                catch (Exception)
+                {
+                    Report("画面収録は保存済みです。名前を変更できませんでした。素材一覧で確認できます。");
+                    return new(saved, null, "recording_rename_failed");
+                }
+            }
             Report((recorder.StopReason is null ? "" : recorder.StopReason + " ") + $"画面収録をライブラリへ保存しました（{saved.Length}件）。");
             return new(saved, null);
         }

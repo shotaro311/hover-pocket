@@ -260,14 +260,18 @@ final class StickyNotesStore: ObservableObject {
         }
     }
 
+    private var preserveUnreadableNotes = false
+
     private func load() {
-        guard let data = try? Data(contentsOf: notesURL) else { return }
+        guard fileManager.fileExists(atPath: notesURL.path) else { return }
         do {
+            let data = try Data(contentsOf: notesURL)
             notes = try JSONDecoder().decode([StickyNoteItem].self, from: data)
             persistedNotes = notes
             lastErrorMessage = nil
         } catch {
-            lastErrorMessage = "Sticky notes could not be loaded."
+            preserveUnreadableNotes = true
+            lastErrorMessage = "Sticky notes could not be loaded. The original file has been kept."
         }
     }
 
@@ -284,6 +288,11 @@ final class StickyNotesStore: ObservableObject {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(candidate)
+            if preserveUnreadableNotes {
+                let backup = notesURL.appendingPathExtension(UUID().uuidString + ".recovery")
+                try fileManager.copyItem(at: notesURL, to: backup)
+                preserveUnreadableNotes = false
+            }
             try prepareReminderBackupIfNeeded(candidate)
             try data.write(to: notesURL, options: .atomic)
             persistedNotes = candidate

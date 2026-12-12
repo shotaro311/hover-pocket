@@ -41,6 +41,19 @@ struct TimerView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 10) {
+                if !store.failedSaves.isEmpty {
+                    Text(settings.appLanguage == .japanese
+                        ? "タイマーの変更を保存できません。再起動すると失われる場合があります。"
+                        : "Timer changes could not be saved and may be lost on restart.")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                } else if !store.unreadableFiles.isEmpty {
+                    Text(settings.appLanguage == .japanese
+                        ? "タイマーの一部を読み込めません。次の保存時に元のファイルを退避します。"
+                        : "Some timer data could not be read. The original file will be kept when saving.")
+                        .font(.caption)
+                        .foregroundStyle(.yellow)
+                }
                 runningSection
                 addSection
 
