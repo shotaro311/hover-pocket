@@ -7,28 +7,36 @@ namespace HoverPocket.Shell.Voice;
 
 internal static class CodexVoiceToolRouteProbe
 {
-    // A probe gives up after 25 seconds, so a home this old belongs to no running probe.
+    // A probe gives up after 25 seconds, so a home this old belongs to no running probe, even of a build without leases.
     internal static readonly TimeSpan AbandonedHomeAge = TimeSpan.FromHours(1);
 
-    public static async Task VerifyAsync(CodexExecutableIdentity identity, JsonElement tools, string probeRoot,
-        CancellationToken cancellationToken)
+    public static Task VerifyAsync(CodexExecutableIdentity identity, JsonElement tools, string probeRoot,
+        CancellationToken cancellationToken) =>
+        RunAsync(probeRoot, home => ProbeAsync(identity, tools, home, cancellationToken));
+
+    // Sweeps, in the background, the homes that earlier probes left behind, then runs the probe in a home of its own.
+    internal static async Task RunAsync(string probeRoot, Func<string, Task> probe)
     {
         _ = Task.Run(() => RemoveAbandonedHomes(probeRoot, DateTime.UtcNow, AbandonedHomeAge));
-        await InThrowawayHomeAsync(probeRoot, home => ProbeAsync(identity, tools, home, cancellationToken));
+        await InThrowawayHomeAsync(probeRoot, probe);
     }
 
     // Each probe gets a fresh Codex home, so probes running at the same time never share state.
-    // The home is removed after codex.exe has exited, whether or not the probe passed.
+    // The home is removed after codex.exe has exited, whether or not the probe passed, off the caller's thread.
     internal static async Task InThrowawayHomeAsync(string probeRoot, Func<string, Task> probe)
     {
-        var home = Path.Combine(probeRoot, Guid.NewGuid().ToString("N"));
+        var name = Guid.NewGuid().ToString("N");
+        var home = Path.Combine(probeRoot, name);
+        // While this handle is open, sweeps in every HoverPocket process skip the home, whatever the clock says.
+        // The mutex is never acquired, so no thread owns it across the awaits.
+        using var lease = new Mutex(false, LeaseName(name));
         try
         {
             await probe(home);
         }
         finally
         {
-            await DeleteHomeAsync(home);
+            await Task.Run(() => DeleteHomeAsync(home));
         }
     }
 
@@ -43,13 +51,30 @@ internal static class CodexVoiceToolRouteProbe
             {
                 if (!Guid.TryParseExact(home.Name, "N", out _)
                     || (home.Attributes & FileAttributes.ReparsePoint) != 0
-                    || nowUtc - home.CreationTimeUtc < minimumAge) continue;
+                    || nowUtc - home.CreationTimeUtc < minimumAge
+                    || IsLeased(home.Name)) continue;
                 try { home.Delete(recursive: true); }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
             or CodexAppServerProtocolException) { }
+    }
+
+    private static string LeaseName(string homeName) => @"Local\HoverPocket.CodexRouteCheck." + homeName.ToLowerInvariant();
+
+    private static bool IsLeased(string homeName)
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(LeaseName(homeName), out var lease)) return false;
+            lease.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
     }
 
     private static async Task DeleteHomeAsync(string home)
