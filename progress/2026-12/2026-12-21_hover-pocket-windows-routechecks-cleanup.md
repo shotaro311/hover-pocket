@@ -65,8 +65,8 @@ Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^[0
 
 ## 残り
 
-- プッシュ、PR、配信はしていない（ユーザーの指示待ち）。`windows/**` を変えたPRを作れば、GitHubのCIで `--verify ui` を含む確認が流れる。PRの前に確かめたいときは、AGENTS.md の決まりのとおり、ユーザーに確かめてからブランチを push して `gh workflow run windows-verify.yml --ref claude/win-voice-routechecks-cleanup` で流す。
-- `origin/main`（`bf3a549` まで。AGENTS.md の決まりの追加）は `872fce6` で取り込み済みで、取り込みの試しでは衝突しない。設定の窓の競合を直している別のブランチも `progress/progress.md` の先頭へ書き足すので、先に取り込まれた方のあとで、もう一方の先頭が重なる（両方の項目を残せば解ける）。
+- ユーザーの「プッシュしてPR」で、このブランチをプッシュしてPRを作った。`--verify ui` を含むCIの結果はPRで確かめる。取り込みと配信はまだ（ユーザーの指示待ち）。
+- `origin/main`（`bf3a549` まで。AGENTS.md の決まりの追加）は `872fce6` で取り込み済みで、取り込みの試しでは衝突しない。設定の窓の競合を直している別のブランチ（PR #60）も `progress/progress.md` の先頭へ書き足すので、先に取り込まれた方のあとで、もう一方の先頭が重なる（両方の項目を残せば解ける）。
 - 気づいた別件（手を付けていない）:
   - `VoiceNativeVerifier`（`--verify voice` の一部）が `%TEMP%\HoverPocket-VoiceNative-<GUID>` を作ったまま消さない。
   - `--verify ui`・`shell`・`display` の二重起動を防ぐ仕組みは、どのworktreeのビルドでも同じ名前を使う。先に検証が動いていると、あとから起動した方は何もせずに終了コード0で終わり、先の検証には「パネルを出す」要求が届く。
