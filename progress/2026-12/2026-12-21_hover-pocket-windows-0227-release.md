@@ -36,8 +36,21 @@
 - 公式の2ドメインはCloudflare Worker `hoverpocket-site`（`wrangler.jsonc`）。このWindowsのworktreeは改行をCRLFにして取り出すため、コミットした中身（LF）を取り出して `wrangler deploy` した。送ったのは変わった `index.html` の1ファイルだけ（version `553d49d2-efcb-461d-bf6a-77bce5328ef9`）。
 - [公式サイト](https://hoverpocket.s-original.com/)、[別ドメイン](https://hoverpocket.shotaromatsumoto.com/)、[GitHub Pages](https://shotaro311.github.io/hover-pocket/) の3か所で、トップページの2つのリンクが0.2.27になり、トップページはコミットした中身と同じハッシュになった。プライバシーポリシーとサイト所有権確認のファイルは、3か所とも更新前と同じハッシュ。
 
+## この端末への反映と復旧方法
+
+- ユーザーの「更新して」で、この端末の本番のアプリを0.2.26から0.2.27へ更新した（2026-12-21 17:42 JST）。録画中でないこと（ffmpegのプロセスがないこと）を確かめてから行った。
+- 更新の前に、利用データ（`%APPDATA%\HoverPocket` のうちWebView2のプロファイル4つを除く分。サインイン情報のファイルを含む）、素材ライブラリ（データベースはSQLiteのバックアップ機能で写し、整合性の検査はok）、インストール済みの0.2.26一式を、メインのチェックアウトの `artifacts/release-0.2.27-20261221/`（Git管理外、771.3MB）へ退避した。ファイル数はどれも元と一致した。戻すときに使う0.2.26の完全版も公開先から取り、フィードの大きさ・SHA-256・SHA-1と照合した。
+- 公開先から取り直した0.2.27の完全版は、フィードの値と一致し、配信のときに作ったものとバイト単位で同じだった。`Update.exe apply --silent --waitPid 19000 --package ...` を起動してから、0.2.26（PID 19000）だけを終了した。Update.exe と、それが再起動するアプリには、作業用のシェルにだけある環境変数を外し、通常のログオンと同じ環境変数を渡した。
+- Velopackのログでは、旧PIDを待てない警告（アクセス拒否。0.2.24のときと同じ）のあと続行し、`--veloapp-obsolete 0.2.26` と `--veloapp-updated 0.2.27` を経て「Package version 0.2.27 applied successfully」になった。約10秒で0.2.27（PID 42628）が起動し、応答している。
+- 照合の結果:
+  - `sq.version`、DLL（`0.2.27+4c4077b…`）、Windowsのアプリの一覧に出る版（`DisplayVersion`）は、どれも0.2.27。
+  - インストール先の573ファイルは、完全版の `lib/app` と全部一致した。完全版にあってインストール先と一致しないのは、Velopackが置き換える `HoverPocket.Shell_ExecutionStub.exe` と `Squirrel.exe` の2つ（いつもどおり）。
+  - アプリの診断ログは `process.start` から1.3秒で `shell.ready` になり、例外はない。旧アプリのWebView2の子プロセスは残っていない。
+  - 利用データを更新の直前と直後で比べた。設定（44項目）、サインイン情報、付箋、タイマー、天気、素材ライブラリ（素材134件、9テーブル、`quick_check` ok）は変わっていない。変わったのは、クリップボードの履歴（更新の前と後に1件ずつ新しいコピーが入り、上限で古い2件が押し出された）と、Codexの音声機能のログと一時フォルダー（起動のたびに作り直すもの）だけ。
+  - インストール先のアプリで `--verify capabilities` と `--verify pc-monitor` が合格した（CPU 203 W、GPU 2枚の電力を読めた）。この確認の前後で利用データは変わっていない。
+- 戻す場合は、最新のデータを別に保存してから、`%LOCALAPPDATA%\HoverPocketWin\Update.exe apply --waitPid <動いているアプリのPID> --package <退避フォルダー>\rollback-0.2.26\HoverPocketWin-0.2.26-full.nupkg` を起動してアプリを終了する。データは必要なときだけ、退避フォルダーの `Roaming-HoverPocket` と `Local-AssetLibrary` から戻す。旧版への切り戻し自体は試していない。
+
 ## 残り
 
-- この端末の本番のアプリ（0.2.26）はまだ更新していない。アプリは起動時に更新を確かめ、見つかればダウンロードの前と適用の前に確認を出す。
 - 本番のアプリでの撮影（Captureからフォルダーへの保存、保存できないときのトレイの通知）は未確認。
 - 設定の窓を閉じたあとに返事が届いて落ちる、以前からの競合（CIで1回だけ出た）は直していない。
