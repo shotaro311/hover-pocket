@@ -29,6 +29,7 @@ internal sealed partial class PanelBridgeController : IDisposable
 {
     public HoverPocket.Assets.AssetStore AssetLibrary { get; }
     internal ClipboardHistoryStore ClipboardHistoryForVerify => _clipboardBridgeController.StoreForVerify;
+    internal int SettingsSurfacesForVerify => _dispatchers.Count(item => item.Value == BridgeSurface.Settings);
     public Func<string, string?, Task>? AssetCaptureRequested { get; set; }
     private HoverPocket.Shell.Capture.CaptureController? _capture;
     private (bool Recording, bool Stopping) _publishedCapture;
