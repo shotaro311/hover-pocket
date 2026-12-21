@@ -198,6 +198,8 @@ production resolverは、固定先のexact binaryと準備済みcontrol-planeが
 
 ## Windows updates and release packaging
 
+`0.2.27`は、PCの使用率と電力を出すツール「PC Monitor」と、素材ライブラリを出していなくても撮れるツール「Capture」を足します。PC Monitorは、CPUとメモリの使用率、CPUの電力（パフォーマンスカウンターのEnergy Meter）、NVIDIA GPUの使用率・電力・VRAMと、CPUとGPUの電力の合計を出します（コンセントで測るPC全体の電力ではありません）。撮影の保存先は、設定の［撮影］で素材ライブラリ（既定）かフォルダーを選べ、フォルダーではスクリーンショットと動画の保存先を別々に指定できます。日本の地点の天気は気象庁の予報とアメダスの観測を使い（取れないときはOpen-Meteo）、付箋は空いた場所のダブルクリックで作れます。[作業記録](../progress/2026-12/2026-12-21_hover-pocket-windows-monitor-capture-weather-sticky.md)。
+
 `0.2.24`は、Controlsの「ディスプレイ」欄の右上に「◐ コントラスト」ボタンを足します。押すと各画面に明るさとコントラストのバーが並び、コントラストもDDC/CIで変えられます（初期値は非表示で、表示の有無は次回も引き継ぎます）。実機での確認用に `--verify contrast-hardware`（コントラストを5動かして元の値へ戻す。CIには入れない）を足しました。[作業記録](../progress/2026-11/2026-11-23_hover-pocket-windows-display-contrast.md)。
 
 `0.2.23`は、ホバーで切り替える設定のときに、AI Usageへ切り替えると画面が点滅し続ける不具合を直します。素材ライブラリの動画のアイコンは範囲録画になり、ウィンドウをクリックするか範囲をドラッグした時点で録画が始まります（画面・ウィンドウを選ぶ録画は横のメニューへ移しました）。録画中はパネルのヘッダーに「録画を停止」が出ます。素材ライブラリには、選んだ素材をまとめてゴミ箱へ移すボタンを足し、「ゴミ箱を空にする」は原本を確かめてから移すようにしました。共有フォルダが無くなった同期は、設定の「ライブラリの同期」→「接続の詳細」で、この端末だけ同期をやめられます。[点滅の記録](../progress/2026-11/2026-11-20_hover-pocket-ai-usage-hover-flicker.md)、[録画の記録](../progress/2026-11/2026-11-20_hover-pocket-region-recording-stop-button.md)、[ゴミ箱の記録](../progress/2026-11/2026-11-20_hover-pocket-asset-trash.md)。
