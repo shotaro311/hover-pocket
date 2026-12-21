@@ -5,6 +5,11 @@ updated_by: claude
 status: production-macos-0.2.22; production-windows-0.2.27
 ---
 
+## 2026-12-21 Windows: Codexの道具の経路の確認が、起動のたびにフォルダーを残す不具合の修正（未配信）
+
+- 音声会話とチャットの前に走る確認（`CodexVoiceToolRouteProbe`）が、`%APPDATA%\HoverPocket\CodexVoice\RouteChecks` に使い捨てのCodexホームを作って消していなかった。この端末には2026-10-04から69フォルダー、194.5MBが溜まっていた。確認が終わったら `codex.exe` の終了のあとに消し、1時間を過ぎた古いホームは次の確認で片付ける（使用中のものは名前付きのミューテックスで守る）。直した版を入れると、既存の69フォルダーは最初の確認で、ごみ箱を通さずに消える。ごみ箱を通したいときは、更新の前に作業記録のコマンドを流す。
+- 作業用worktree（ブランチ `claude/win-voice-routechecks-cleanup`）で、ビルドの警告0、`--verify voice` が合格（この端末のCodexで本物の確認を2回）。後始末の各部分を外した5通りのビルドは失敗する。CIと同じ確認は最初の版で全部合格。`--verify ui` はユーザーの指示でこのPCでは流さず、プッシュのあとのCIに任せる。Gemini Neonのレビューは、1回目の要修正4件を直し、2回目は重大・要修正なし（提案3件も取り入れた）。プッシュ・PR・配信はしていない。[作業記録](2026-12/2026-12-21_hover-pocket-windows-routechecks-cleanup.md)
+
 ## 2026-12-21 Windows 0.2.27 配信
 
 - ユーザーの「取り込んで」で PR #59 をスカッシュで取り込み（`143458d`）、「配信して」で版を上げた `4c4077b` から [Windows 0.2.27 公開ベータ](https://github.com/shotaro311/hover-pocket/releases/tag/win-v0.2.27) を `--latest=false` で公開した。mainのCIは両方とも成功。公開する版のアプリそのもので `--verify` の8種（ui を含む）が合格し、公開後の読み直しは99項目合格。GitHubのLatestとmacOSのappcastは変わっていない。公式ページ（GitHub Pagesと、Cloudflareの公式2ドメイン）とREADMEのダウンロード先も0.2.27に替えた。macOSは不変。
