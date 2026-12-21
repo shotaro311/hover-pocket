@@ -14,7 +14,7 @@
 ## 体制と場所
 
 - 要件・依頼文・検収はClaude（Opus 5.5）。実装はGemini 4 Neon（Antigravity CLI、effort high）へ12回依頼した（01 付箋、02・02b・02c・02d PCモニター、03・03b・03c・03d 撮影、04・04b・04c 天気）。Codexは使っていない。依頼文・資料（気象庁の実データ、手本の計算 `jma_reference.py`）・報告は `handoff/20261221-neon-windows/`（作業用フォルダー、Git管理外）。Neonには決めたコマンドだけを許し、窓を出す検証はClaudeが走らせた。別の会社のAIによるレビューは、Neon（Google）が作ったものをClaude（Anthropic）が検収する形で行った。
-- worktree `C:\Users\shotaro\handoff-claude\hp-neon-20261221`、ブランチ `claude/win-monitor-capture-weather-sticky`（基点 `a592bb5`）。コミットはこのブランチに2つ（本体の `8fdcbe7` と、天気の検証に実データを足した次のコミット）。プッシュ、mainへの取り込み、配信はしていない。
+- worktree `C:\Users\shotaro\handoff-claude\hp-neon-20261221`、ブランチ `claude/win-monitor-capture-weather-sticky`（基点 `a592bb5`）。コミットはこのブランチに3つ（本体の `8fdcbe7`、天気の検証に実データを足した `b292dfd`、この記録の更新）で、ユーザーの指示でGitHubへプッシュした。mainへの取り込みと配信はしていない。
 
 ## 変更
 
