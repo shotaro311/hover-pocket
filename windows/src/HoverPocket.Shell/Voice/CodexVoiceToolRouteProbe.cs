@@ -7,13 +7,104 @@ namespace HoverPocket.Shell.Voice;
 
 internal static class CodexVoiceToolRouteProbe
 {
-    public static async Task VerifyAsync(CodexExecutableIdentity identity, JsonElement tools, string probeRoot,
+    // A probe gives up after 25 seconds, so a home this old belongs to no running probe, even of a build without leases.
+    internal static readonly TimeSpan AbandonedHomeAge = TimeSpan.FromHours(1);
+
+    public static Task VerifyAsync(CodexExecutableIdentity identity, JsonElement tools, string probeRoot,
+        CancellationToken cancellationToken) =>
+        RunAsync(probeRoot, home => ProbeAsync(identity, tools, home, cancellationToken));
+
+    // Sweeps, in the background, the homes that earlier probes left behind, then runs the probe in a home of its own.
+    internal static async Task RunAsync(string probeRoot, Func<string, Task> probe)
+    {
+        _ = Task.Run(() => RemoveAbandonedHomes(probeRoot, DateTime.UtcNow, AbandonedHomeAge));
+        await InThrowawayHomeAsync(probeRoot, probe).ConfigureAwait(false);
+    }
+
+    // Each probe gets a fresh Codex home, so probes running at the same time never share state.
+    // The home is removed after codex.exe has exited, whether or not the probe passed, off the caller's thread.
+    internal static async Task InThrowawayHomeAsync(string probeRoot, Func<string, Task> probe)
+    {
+        var name = Guid.NewGuid().ToString("N");
+        var home = Path.Combine(probeRoot, name);
+        // While this handle is open, sweeps in every HoverPocket process skip the home, whatever the clock says.
+        // The mutex is never acquired, so no thread owns it across the awaits.
+        using var lease = new Mutex(false, LeaseName(name));
+        try
+        {
+            await probe(home).ConfigureAwait(false);
+        }
+        finally
+        {
+            await Task.Run(() => DeleteHomeAsync(home)).ConfigureAwait(false);
+        }
+    }
+
+    // Removes homes left by builds without this cleanup or by a crash; a failed delete is retried by a later probe.
+    internal static void RemoveAbandonedHomes(string probeRoot, DateTime nowUtc, TimeSpan minimumAge)
+    {
+        try
+        {
+            if (!Directory.Exists(probeRoot)) return;
+            CodexVoiceProfile.ValidatePath(probeRoot);
+            foreach (var home in new DirectoryInfo(probeRoot).EnumerateDirectories())
+            {
+                if (!Guid.TryParseExact(home.Name, "N", out _)
+                    || (home.Attributes & FileAttributes.ReparsePoint) != 0
+                    || nowUtc - home.CreationTimeUtc < minimumAge
+                    || IsLeased(home.Name)) continue;
+                try { home.Delete(recursive: true); }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+            or CodexAppServerProtocolException) { }
+    }
+
+    private static string LeaseName(string homeName) => @"Local\HoverPocket.CodexRouteCheck." + homeName.ToLowerInvariant();
+
+    private static bool IsLeased(string homeName)
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(LeaseName(homeName), out var lease)) return false;
+            lease.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static async Task DeleteHomeAsync(string home)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (!Directory.Exists(home)) return;
+                CodexVoiceProfile.ValidatePath(home);
+                Directory.Delete(home, recursive: true);
+                return;
+            }
+            catch (CodexAppServerProtocolException) { return; }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // A process of the killed tree can hold a file for a moment; the sweep removes what is left.
+                if (attempt == 5) return;
+            }
+            await Task.Delay(100 * attempt);
+        }
+    }
+
+    private static async Task ProbeAsync(CodexExecutableIdentity identity, JsonElement tools, string home,
         CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(25));
         var token = timeout.Token;
-        var profile = CodexVoiceProfile.Prepare(Path.Combine(probeRoot, Guid.NewGuid().ToString("N")));
+        var profile = CodexVoiceProfile.Prepare(home);
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start(1);
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
