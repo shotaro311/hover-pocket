@@ -2,13 +2,18 @@
 project_slug: hover-menu-preview
 updated: 2026-12-21
 updated_by: claude
-status: production-macos-0.2.22; production-windows-0.2.26
+status: production-macos-0.2.22; production-windows-0.2.27
 ---
 
-## 2026-12-21 Windows: PCモニター・撮影ツール・気象庁の天気・付箋のダブルクリック（未配信）
+## 2026-12-21 Windows 0.2.27 配信
+
+- ユーザーの「取り込んで」で PR #59 をスカッシュで取り込み（`143458d`）、「配信して」で版を上げた `4c4077b` から [Windows 0.2.27 公開ベータ](https://github.com/shotaro311/hover-pocket/releases/tag/win-v0.2.27) を `--latest=false` で公開した。mainのCIは両方とも成功。公開する版のアプリそのもので `--verify` の8種（ui を含む）が合格し、公開後の読み直しは99項目合格。GitHubのLatestとmacOSのappcastは変わっていない。公式ページ（GitHub Pagesと、Cloudflareの公式2ドメイン）とREADMEのダウンロード先も0.2.27に替えた。macOSは不変。
+- この端末の本番のアプリ（0.2.26）はまだ更新していない。本番のアプリでの撮影の確認と、設定の窓の以前からの競合の修正は残り。[配信記録](2026-12/2026-12-21_hover-pocket-windows-0227-release.md)
+
+## 2026-12-21 Windows: PCモニター・撮影ツール・気象庁の天気・付箋のダブルクリック（Windows 0.2.27で配信）
 
 - ユーザーの依頼で、Windows版に「PC Monitor」（CPU・メモリ・NVIDIA GPUの使用率と電力、CPU＋GPUの電力の合計）と「Capture」（素材ライブラリを出していなくても撮れる。スクリーンショットと動画の保存先を設定でフォルダーにできる）を足し、日本の地点の天気を気象庁の予報とアメダスの観測に切り替え、付箋は空いた場所のダブルクリックで作れるようにした。実装はCodexを使わずNeon（Gemini 4 Neon）に15回依頼し、Claudeが検収した。macOS版は変えていない。
-- 検証用worktree（ブランチ `claude/win-monitor-capture-weather-sticky`）で、ビルドの警告0、CIと同じ確認、`--verify` の13種と ui（撮影・録画停止・素材ライブラリの音声のモードを含む）が合格。ai-usageの2件の失敗は変更前の `a592bb5` と同じ。気象庁の実データ（17時・5時・11時の発表）で7地点を手本の計算と照らして差0件で、5時・11時の福岡の実データは `--verify weather` の固定データにも足した。本番のアプリでの撮影とコンセントで測る電力は未確認。作業用ブランチをGitHubへプッシュして [PR #59](https://github.com/shotaro311/hover-pocket/pull/59) を作り、GitHubのCIは `ec7b893` で全部合格した。PRに付いたCodexの自動レビュー（リポジトリに設定済み）の指摘2件（書き込めない保存先での保存待ちの再試行、付箋の編集中のダブルクリック）をNeonで直した。1件目の直しの `31489ad` では、CIの設定画面の検証が、このPRで変えていない既存の競合（設定の窓を閉じたあとに届いた返事で落ちる）で失敗した。2件目の直しのコミットのCIは未確認。mainへの取り込みと配信は未実施。[作業記録](2026-12/2026-12-21_hover-pocket-windows-monitor-capture-weather-sticky.md)
+- 検証用worktree（ブランチ `claude/win-monitor-capture-weather-sticky`）で、ビルドの警告0、CIと同じ確認、`--verify` の13種と ui（撮影・録画停止・素材ライブラリの音声のモードを含む）が合格。ai-usageの2件の失敗は変更前の `a592bb5` と同じ。気象庁の実データ（17時・5時・11時の発表）で7地点を手本の計算と照らして差0件で、5時・11時の福岡の実データは `--verify weather` の固定データにも足した。本番のアプリでの撮影とコンセントで測る電力は未確認。作業用ブランチをGitHubへプッシュして [PR #59](https://github.com/shotaro311/hover-pocket/pull/59) を作り、GitHubのCIは `ec7b893` で全部合格した。PRに付いたCodexの自動レビュー（リポジトリに設定済み）の指摘2件（書き込めない保存先での保存待ちの再試行、付箋の編集中のダブルクリック）をNeonで直した。1件目の直しの `31489ad` では、CIの設定画面の検証が、このPRで変えていない既存の競合（設定の窓を閉じたあとに届いた返事で落ちる）で失敗した。2件目の直しの `ad43b5e` ではCIが全部合格し、PRを取り込んでWindows 0.2.27として配信した（上の項目）。[作業記録](2026-12/2026-12-21_hover-pocket-windows-monitor-capture-weather-sticky.md)
 
 ## 2026-12-12 macOS 0.2.22・Windows 0.2.26 配信
 
