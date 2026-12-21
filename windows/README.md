@@ -292,6 +292,8 @@ python3 script/verify_release_readback.py --windows-tag auto --windows-signing-g
 
 通常起動の診断記録は `%APPDATA%\HoverPocket\diagnostics\session-*.jsonl` に保存します。起動・準備完了・トレイからの終了・Windowsセッション終了・未処理例外・WebViewプロセス障害を記録し、時刻・PID・バージョン・例外型・エラー番号・コードのメソッド名に限定します。例外本文、画像やファイル名、入力内容、認証情報は保存しません。強制終了など、OSが終了イベントを渡さない場合の理由は記録だけでは断定できません。
 
+Codexとの音声会話とチャットを始める前に、HoverPocketの道具がそのままCodexに渡るかを、ネットワークに出ない確認で確かめます。確認のたびに `%APPDATA%\HoverPocket\CodexVoice\RouteChecks` へ使い捨てのCodexホーム（ログイン情報は入りません）を作り、Codexが終了したあとに消します。0.2.27までの版はこれを消さず、起動のたびに約3MBずつ溜まっていました。残っているものは、作られてから1時間を過ぎていれば次の確認のときに片付けます。この後始末は `--verify voice` で確かめます。
+
 
 AI command lane の audit log は `%APPDATA%\HoverPocket\auditlog\ailane-YYYYMMDD.jsonl` に保存します。
 保存する内容は `timestamp`、`action`、`actionType`、`result`、`eventId`、`calendarId` の最小メタデータだけです。
