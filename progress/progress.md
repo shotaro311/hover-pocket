@@ -7,8 +7,8 @@ status: production-macos-0.2.22; production-windows-0.2.26
 
 ## 2026-12-21 Windows: PCモニター・撮影ツール・気象庁の天気・付箋のダブルクリック（未配信）
 
-- ユーザーの依頼で、Windows版に「PC Monitor」（CPU・メモリ・NVIDIA GPUの使用率と電力、CPU＋GPUの電力の合計）と「Capture」（素材ライブラリを出していなくても撮れる。スクリーンショットと動画の保存先を設定でフォルダーにできる）を足し、日本の地点の天気を気象庁の予報とアメダスの観測に切り替え、付箋は空いた場所のダブルクリックで作れるようにした。実装はCodexを使わずNeon（Gemini 4 Neon）に12回依頼し、Claudeが検収した。macOS版は変えていない。
-- 検証用worktree（ブランチ `claude/win-monitor-capture-weather-sticky`）で、ビルドの警告0、CIと同じ確認、`--verify` の13種と ui（撮影・録画停止・素材ライブラリの音声のモードを含む）が合格。ai-usageの2件の失敗は変更前の `a592bb5` と同じ。気象庁の実データ（17時・5時・11時の発表）で7地点を手本の計算と照らして差0件で、5時・11時の福岡の実データは `--verify weather` の固定データにも足した。本番のアプリでの撮影、コンセントで測る電力、GitHubのCIでの実行は未確認。作業用ブランチにコミットしてGitHubへプッシュした。mainへの取り込みと配信は未実施。[作業記録](2026-12/2026-12-21_hover-pocket-windows-monitor-capture-weather-sticky.md)
+- ユーザーの依頼で、Windows版に「PC Monitor」（CPU・メモリ・NVIDIA GPUの使用率と電力、CPU＋GPUの電力の合計）と「Capture」（素材ライブラリを出していなくても撮れる。スクリーンショットと動画の保存先を設定でフォルダーにできる）を足し、日本の地点の天気を気象庁の予報とアメダスの観測に切り替え、付箋は空いた場所のダブルクリックで作れるようにした。実装はCodexを使わずNeon（Gemini 4 Neon）に13回依頼し、Claudeが検収した。macOS版は変えていない。
+- 検証用worktree（ブランチ `claude/win-monitor-capture-weather-sticky`）で、ビルドの警告0、CIと同じ確認、`--verify` の13種と ui（撮影・録画停止・素材ライブラリの音声のモードを含む）が合格。ai-usageの2件の失敗は変更前の `a592bb5` と同じ。気象庁の実データ（17時・5時・11時の発表）で7地点を手本の計算と照らして差0件で、5時・11時の福岡の実データは `--verify weather` の固定データにも足した。本番のアプリでの撮影とコンセントで測る電力は未確認。作業用ブランチをGitHubへプッシュして [PR #59](https://github.com/shotaro311/hover-pocket/pull/59) を作り、GitHubのCIは `ec7b893` で全部合格した。PRに付いたCodexの自動レビュー（リポジトリに設定済み）の指摘1件（書き込めない保存先での保存待ちの再試行）をNeonで直した（直したコミットのCIは未確認）。mainへの取り込みと配信は未実施。[作業記録](2026-12/2026-12-21_hover-pocket-windows-monitor-capture-weather-sticky.md)
 
 ## 2026-12-12 macOS 0.2.22・Windows 0.2.26 配信
 

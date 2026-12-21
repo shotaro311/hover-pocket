@@ -97,50 +97,88 @@ internal sealed class CaptureFiles(AssetStore store, Func<string, Task<bool>>? r
                 return (pending.TargetFolder, Array.Empty<CaptureCompletedFile>());
             }
 
-            string? resolvedFolder = null;
+            var candidates = new List<string>(2);
             if (CaptureDestination.TryEnsureFolderAvailable(pending.TargetFolder, pending.IsDefaultFolder))
             {
-                resolvedFolder = pending.TargetFolder;
+                candidates.Add(pending.TargetFolder!);
             }
-            else if (fallbackTargetResolver is not null)
+
+            if (fallbackTargetResolver is not null)
             {
                 var mediaKind = pending.MediaKind is CaptureDestination.KindScreenshot or CaptureDestination.KindRecording
                     ? pending.MediaKind
                     : InferMediaKind(pending.Files);
                 var fallback = fallbackTargetResolver(mediaKind);
-                if (fallback.IsFolder && CaptureDestination.TryEnsureFolderAvailable(fallback.TargetFolder, fallback.IsDefaultFolder))
+                if (fallback.IsFolder
+                    && !string.IsNullOrWhiteSpace(fallback.TargetFolder)
+                    && !IsSameFolderPath(pending.TargetFolder, fallback.TargetFolder)
+                    && CaptureDestination.TryEnsureFolderAvailable(fallback.TargetFolder, fallback.IsDefaultFolder))
                 {
-                    resolvedFolder = fallback.TargetFolder;
+                    candidates.Add(fallback.TargetFolder);
                 }
             }
 
-            if (string.IsNullOrWhiteSpace(resolvedFolder))
+            if (candidates.Count == 0)
             {
                 var displayPath = string.IsNullOrWhiteSpace(pending.TargetFolder) ? "未設定" : pending.TargetFolder;
                 throw new IOException($"保存先のフォルダーが見つかりません（{displayPath}）。設定の［撮影］で保存先を確かめてから、再試行してください。");
             }
 
             var movedItems = new List<CaptureCompletedFile>();
-            foreach (var name in remaining)
+            string? lastSucceededFolder = null;
+            string? lastFailedFolder = null;
+            Exception? lastWriteError = null;
+            var pendingNames = new List<string>(remaining);
+
+            foreach (var candidateFolder in candidates)
             {
-                var source = Path.Combine(stage, name);
-                if (!File.Exists(source))
+                var stillRemaining = new List<string>();
+                var candidateFailed = false;
+                foreach (var name in pendingNames)
                 {
-                    continue;
+                    var source = Path.Combine(stage, name);
+                    if (!File.Exists(source))
+                    {
+                        continue;
+                    }
+
+                    if (candidateFailed)
+                    {
+                        stillRemaining.Add(name);
+                        continue;
+                    }
+
+                    try
+                    {
+                        var movedPath = MoveFileWithoutOverwrite(source, candidateFolder, name);
+                        movedItems.Add(new(Path.GetFileName(movedPath), null, movedPath));
+                        lastSucceededFolder = candidateFolder;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        candidateFailed = true;
+                        lastFailedFolder = candidateFolder;
+                        lastWriteError = ex;
+                        stillRemaining.Add(name);
+                    }
                 }
 
-                try
+                pendingNames = stillRemaining;
+                if (pendingNames.Count == 0)
                 {
-                    var movedPath = MoveFileWithoutOverwrite(source, resolvedFolder, name);
-                    movedItems.Add(new(Path.GetFileName(movedPath), null, movedPath));
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    throw new IOException($"保存先のフォルダーに書き込めません（{resolvedFolder}）。設定の［撮影］で保存先を確かめてから、再試行してください。", ex);
+                    break;
                 }
             }
 
-            return (resolvedFolder, movedItems.ToArray());
+            if (pendingNames.Count > 0)
+            {
+                var failedFolder = lastFailedFolder ?? candidates[^1];
+                throw new IOException(
+                    $"保存先のフォルダーに書き込めません（{failedFolder}）。設定の［撮影］で保存先を確かめてから、再試行してください。",
+                    lastWriteError);
+            }
+
+            return (lastSucceededFolder ?? candidates[^1], movedItems.ToArray());
         });
 
         await _recycleStage(stage);
@@ -171,6 +209,24 @@ internal sealed class CaptureFiles(AssetStore store, Func<string, Task<bool>>? r
         }
 
         throw new IOException("同じ名前のファイルが多すぎるため保存できませんでした。");
+    }
+    private static bool IsSameFolderPath(string? first, string? second)
+    {
+        if (string.IsNullOrWhiteSpace(first) || string.IsNullOrWhiteSpace(second))
+        {
+            return false;
+        }
+
+        try
+        {
+            var normalizedFirst = Path.GetFullPath(first).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var normalizedSecond = Path.GetFullPath(second).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return string.Equals(normalizedFirst, normalizedSecond, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or System.Security.SecurityException)
+        {
+            return false;
+        }
     }
     private static bool IsFileExistsError(IOException exception)
     {

@@ -1,3 +1,5 @@
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text.Json;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -25,6 +27,7 @@ internal sealed class CaptureDestinationVerifier
             await VerifyFolderPendingImportAndDuplicatesAsync(root);
             await VerifyPartialPendingCleanupAsync(root);
             await VerifyMissingFolderPendingAndRetryAsync(root);
+            await VerifyUnwritableFolderPendingAndRetryAsync(root);
             await VerifyControllerScreenshotPendingAndRetryAsync(root);
         }
         catch (Exception ex)
@@ -47,7 +50,7 @@ internal sealed class CaptureDestinationVerifier
 
         if (_failures.Count == 0)
         {
-            VerifyConsole.WriteLine("PASS capture-destination: registry, legacy JSON, window merge, defaults, folder move, duplicates, partial pending cleanup, missing-folder retry, screenshot pending retry");
+            VerifyConsole.WriteLine("PASS capture-destination: registry, legacy JSON, window merge, defaults, folder move, duplicates, partial pending cleanup, missing-folder retry, screenshot pending retry, unwritable-folder retry");
             return 0;
         }
 
@@ -430,6 +433,116 @@ internal sealed class CaptureDestinationVerifier
         if (libraryPage.Total != 0)
         {
             _failures.Add("missing-folder retry silently fell back to the asset library");
+        }
+    }
+
+    private async Task VerifyUnwritableFolderPendingAndRetryAsync(string root)
+    {
+        using var store = new AssetStore(Path.Combine(root, "lib-unwritable"), DeleteStageDirectoryAsync);
+        await store.Ready;
+        var files = new CaptureFiles(store, DeleteStageDirectoryAsync);
+        var lockedDir = Path.Combine(root, "locked-dest");
+        var newDir = Path.Combine(root, "new-dest");
+        Directory.CreateDirectory(lockedDir);
+        Directory.CreateDirectory(newDir);
+
+        FileSystemAccessRule? denyRule = null;
+        var lockedInfo = new DirectoryInfo(lockedDir);
+        try
+        {
+            var user = WindowsIdentity.GetCurrent().User
+                ?? throw new InvalidOperationException("current user SID is unavailable");
+            denyRule = new FileSystemAccessRule(
+                user,
+                FileSystemRights.CreateFiles,
+                InheritanceFlags.None,
+                PropagationFlags.None,
+                AccessControlType.Deny);
+            var security = lockedInfo.GetAccessControl();
+            security.AddAccessRule(denyRule);
+            lockedInfo.SetAccessControl(security);
+        }
+        catch (Exception ex)
+        {
+            _failures.Add($"unwritable folder: failed to apply deny ACL ({ex.GetType().Name}: {ex.Message})");
+            return;
+        }
+
+        try
+        {
+            var lockedTarget = new CaptureTarget(
+                CaptureDestination.ModeFolder,
+                null,
+                lockedDir,
+                IsDefaultFolder: false,
+                CaptureDestination.KindScreenshot);
+
+            var bytes = new byte[] { 21, 22, 23, 24, 25 };
+            var stage = files.CreateStage();
+            var stagedFile = Path.Combine(stage, "locked.png");
+            await File.WriteAllBytesAsync(stagedFile, bytes);
+            CaptureFiles.MarkCompleteForTarget(stage, [stagedFile], lockedTarget);
+
+            IOException? writeError = null;
+            try
+            {
+                _ = await files.CompleteStageAsync(stage);
+            }
+            catch (IOException ex)
+            {
+                writeError = ex;
+            }
+
+            if (writeError is null
+                || !writeError.Message.Contains("書き込めません", StringComparison.Ordinal)
+                || !Directory.Exists(stage)
+                || !File.Exists(stagedFile)
+                || Directory.GetFiles(lockedDir).Length != 0
+                || files.CountPending() != 1)
+            {
+                _failures.Add($"unwritable folder: initial folder move did not fail safely ({writeError?.Message ?? "no exception"})");
+            }
+
+            var lockedPrefs = new CapturePreferences(
+                Destination: CaptureDestination.ModeFolder,
+                ScreenshotFolder: lockedDir);
+            var lockedRetry = await files.RetryPendingAsync(kind => CaptureTarget.FromPreferences(lockedPrefs, kind));
+            if (lockedRetry.Saved != 0 || lockedRetry.Failed != 1 || !File.Exists(stagedFile))
+            {
+                _failures.Add($"unwritable folder: retry with same unwritable folder did not preserve pending capture (saved={lockedRetry.Saved}, failed={lockedRetry.Failed})");
+            }
+
+            var newPrefs = new CapturePreferences(
+                Destination: CaptureDestination.ModeFolder,
+                ScreenshotFolder: newDir);
+            var fallbackRetry = await files.RetryPendingAsync(kind => CaptureTarget.FromPreferences(newPrefs, kind));
+            var movedPath = Path.Combine(newDir, "locked.png");
+            var libraryPage = await store.QueryAsync(new());
+            if (fallbackRetry.Saved != 1
+                || fallbackRetry.Failed != 0
+                || !File.Exists(movedPath)
+                || !(await File.ReadAllBytesAsync(movedPath)).SequenceEqual(bytes)
+                || Directory.Exists(stage)
+                || files.CountPending() != 0
+                || libraryPage.Total != 0)
+            {
+                _failures.Add($"unwritable folder: retry with new folder did not move file cleanly (saved={fallbackRetry.Saved}, failed={fallbackRetry.Failed}, library={libraryPage.Total})");
+            }
+        }
+        finally
+        {
+            if (denyRule is not null)
+            {
+                try
+                {
+                    var security = lockedInfo.GetAccessControl();
+                    security.RemoveAccessRule(denyRule);
+                    lockedInfo.SetAccessControl(security);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PrivilegeNotHeldException)
+                {
+                }
+            }
         }
     }
 
