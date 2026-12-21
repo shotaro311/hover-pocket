@@ -237,6 +237,32 @@ internal static class WeatherVerifier
                 "Fukuoka",
                 Check,
                 CreateTempRoot);
+            await VerifyJmaScenarioAsync(
+                "fukuoka-0512",
+                fukuoka,
+                DateTimeOffset.Parse("2026-12-21T05:12:00+09:00", CultureInfo.InvariantCulture),
+                "2026-12-21T05:00:00+09:00",
+                WeatherJmaFixtures.ForecastFukuoka20261221T0500Json,
+                WeatherJmaFixtures.PointFukuoka20261221_03Json,
+                WeatherJmaFixtures.ExpectedFukuoka20261221T0512Json,
+                "福岡管区気象台",
+                "福岡",
+                "Fukuoka",
+                Check,
+                CreateTempRoot);
+            await VerifyJmaScenarioAsync(
+                "fukuoka-1112",
+                fukuoka,
+                DateTimeOffset.Parse("2026-12-21T11:12:00+09:00", CultureInfo.InvariantCulture),
+                "2026-12-21T11:00:00+09:00",
+                WeatherJmaFixtures.ForecastFukuoka20261221T1100Json,
+                WeatherJmaFixtures.PointFukuoka20261221_09Json,
+                WeatherJmaFixtures.ExpectedFukuoka20261221T1112Json,
+                "福岡管区気象台",
+                "福岡",
+                "Fukuoka",
+                Check,
+                CreateTempRoot);
 
             // JMA 4: Fahrenheit conversion (Fukuoka 00:35 today high 12°C -> 53.6°F)
             using (var forecastDoc = JsonDocument.Parse(WeatherJmaFixtures.ForecastFukuokaJson))
@@ -607,6 +633,10 @@ internal static class WeatherVerifier
                     return Ok(WeatherJmaFixtures.PointFukuoka20261221_00Json);
                 if (url.EndsWith("/82182/20261220_21.json", StringComparison.Ordinal))
                     return Ok(WeatherJmaFixtures.PointFukuoka20261220_21Json);
+                if (url.EndsWith("/82182/20261221_03.json", StringComparison.Ordinal))
+                    return Ok(WeatherJmaFixtures.PointFukuoka20261221_03Json);
+                if (url.EndsWith("/82182/20261221_09.json", StringComparison.Ordinal))
+                    return Ok(WeatherJmaFixtures.PointFukuoka20261221_09Json);
                 if (url.EndsWith("/44132/20261221_00.json", StringComparison.Ordinal))
                     return Ok(WeatherJmaFixtures.PointTokyo20261221_00Json);
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));

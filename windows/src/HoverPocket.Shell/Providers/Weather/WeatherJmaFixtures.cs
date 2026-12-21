@@ -705,4 +705,206 @@ internal static class WeatherJmaFixtures
 {"city":"奄美","prefecture":"46","latitude":28.377,"longitude":129.494,"office":"460040","class10":"460040","station":"88837"}
 ]
 """;
+
+    public const string ForecastFukuoka20261221T0500Json = """
+[{"publishingOffice":"福岡管区気象台","reportDatetime":"2026-12-21T05:00:00+09:00","timeSeries":[{"timeDefines":["2026-12-21T05:00:00+09:00","2026-12-22T00:00:00+09:00"],"areas":[{"area":{"name":"福岡地方","code":"400010"},"weatherCodes":["302","201"],"weathers":["雨　昼過ぎ　から　時々　くもり　所により　夕方　まで　雷　を伴う","くもり　時々　晴れ"],"winds":["北の風　はじめ　やや強く　海上　では　はじめ　北東の風　強く","南東の風　後　北の風"],"waves":["４メートル　後　１．５メートル","１．５メートル　後　１メートル"]},{"area":{"name":"北九州地方","code":"400020"},"weatherCodes":["302","201"],"weathers":["雨　昼過ぎ　から　時々　くもり　所により　夕方　まで　雷　を伴う","くもり　時々　晴れ"],"winds":["北東の風　やや強く　後　西の風　北九州・遠賀地区　では　はじめ　北東の風　強く","西の風"],"waves":["４メートル　後　１．５メートル　ただし　瀬戸内側　では　１．５メートル　後　０．５メートル","１．５メートル　後　１メートル　ただし　瀬戸内側　では　０．５メートル"]},{"area":{"name":"筑豊地方","code":"400030"},"weatherCodes":["302","100"],"weathers":["雨　昼過ぎ　から　時々　くもり　所により　夕方　まで　雷　を伴う","晴れ　明け方　まで　くもり"],"winds":["北の風","南の風　日中　西の風"]},{"area":{"name":"筑後地方","code":"400040"},"weatherCodes":["313","100"],"weathers":["雨　昼過ぎ　から　くもり　所により　夕方　まで　雷　を伴う","晴れ"],"winds":["北の風　海上　では　北西の風　やや強く","北の風"],"waves":["１メートル　後　０．５メートル","０．５メートル"]}]},{"timeDefines":["2026-12-21T06:00:00+09:00","2026-12-21T12:00:00+09:00","2026-12-21T18:00:00+09:00","2026-12-22T00:00:00+09:00","2026-12-22T06:00:00+09:00","2026-12-22T12:00:00+09:00","2026-12-22T18:00:00+09:00"],"areas":[{"area":{"name":"福岡地方","code":"400010"},"pops":["70","50","20","0","0","0","0"]},{"area":{"name":"北九州地方","code":"400020"},"pops":["70","50","20","0","0","0","0"]},{"area":{"name":"筑豊地方","code":"400030"},"pops":["70","50","20","0","0","0","0"]},{"area":{"name":"筑後地方","code":"400040"},"pops":["50","20","10","0","0","0","0"]}]},{"timeDefines":["2026-12-21T09:00:00+09:00","2026-12-21T00:00:00+09:00","2026-12-22T00:00:00+09:00","2026-12-22T09:00:00+09:00"],"areas":[{"area":{"name":"福岡","code":"82182"},"temps":["12","12","7","13"]},{"area":{"name":"八幡","code":"82056"},"temps":["12","12","6","12"]},{"area":{"name":"飯塚","code":"82136"},"temps":["12","12","4","13"]},{"area":{"name":"久留米","code":"82306"},"temps":["12","12","4","13"]}]}]},{"publishingOffice":"福岡管区気象台","reportDatetime":"2026-12-20T17:00:00+09:00","timeSeries":[{"timeDefines":["2026-12-21T00:00:00+09:00","2026-12-22T00:00:00+09:00","2026-12-23T00:00:00+09:00","2026-12-24T00:00:00+09:00","2026-12-25T00:00:00+09:00","2026-12-26T00:00:00+09:00","2026-12-27T00:00:00+09:00"],"areas":[{"area":{"name":"福岡県","code":"400000"},"weatherCodes":["313","201","101","200","202","206","206"],"pops":["","20","20","40","60","50","50"],"reliabilities":["","","A","B","B","C","C"]}]},{"timeDefines":["2026-12-21T00:00:00+09:00","2026-12-22T00:00:00+09:00","2026-12-23T00:00:00+09:00","2026-12-24T00:00:00+09:00","2026-12-25T00:00:00+09:00","2026-12-26T00:00:00+09:00","2026-12-27T00:00:00+09:00"],"areas":[{"area":{"name":"福岡","code":"82182"},"tempsMin":["","7","7","9","8","5","4"],"tempsMinUpper":["","9","8","10","10","6","6"],"tempsMinLower":["","6","6","8","6","3","1"],"tempsMax":["","13","16","16","14","11","8"],"tempsMaxUpper":["","15","17","18","16","13","11"],"tempsMaxLower":["","12","14","14","12","8","6"]}]}],"tempAverage":{"areas":[{"area":{"name":"福岡","code":"82182"},"min":"5.0","max":"11.8"}]},"precipAverage":{"areas":[{"area":{"name":"福岡","code":"82182"},"min":"4.8","max":"15.1"}]}}]
+""";
+
+    public const string PointFukuoka20261221_03Json = """
+{"20261221030000":{"prefNumber":82,"observationNumber":182,"pressure":[1014.9,0],"normalPressure":[1016.7,0],"temp":[9.4,0],"humidity":[86,0],"visibility":[20000.0,0],"snow":[0,0],"weather":[1,0],"snow1h":[0,0],"snow6h":[0,0],"snow12h":[0,0],"snow24h":[0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[6.0,0],"windDirection":[6,0],"wind":[1.9,0],"maxTempTime":{"hour":15,"minute":1},"maxTemp":[9.6,0],"minTempTime":{"hour":17,"minute":3},"minTemp":[8.9,0],"gustTime":{"hour":15,"minute":22},"gustDirection":[6,0],"gust":[5.7,0]},"20261221031000":{"prefNumber":82,"observationNumber":182,"pressure":[1014.8,0],"normalPressure":[1016.6,0],"temp":[9.5,0],"humidity":[85,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[6.0,0],"windDirection":[6,0],"wind":[1.7,0],"maxTempTime":{"hour":18,"minute":8},"maxTemp":[9.6,0],"minTempTime":{"hour":17,"minute":3},"minTemp":[8.9,0],"gustTime":{"hour":15,"minute":22},"gustDirection":[6,0],"gust":[5.7,0]},"20261221032000":{"prefNumber":82,"observationNumber":182,"pressure":[1014.7,0],"normalPressure":[1016.5,0],"temp":[9.7,0],"humidity":[83,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[6.0,0],"windDirection":[6,0],"wind":[2.0,0],"maxTempTime":{"hour":18,"minute":20},"maxTemp":[9.7,0],"minTempTime":{"hour":17,"minute":3},"minTemp":[8.9,0],"gustTime":{"hour":15,"minute":22},"gustDirection":[6,0],"gust":[5.7,0]},"20261221033000":{"prefNumber":82,"observationNumber":182,"pressure":[1014.8,0],"normalPressure":[1016.6,0],"temp":[9.6,0],"humidity":[84,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[6.0,0],"windDirection":[6,0],"wind":[1.8,0],"maxTempTime":{"hour":18,"minute":25},"maxTemp":[9.7,0],"minTempTime":{"hour":17,"minute":3},"minTemp":[8.9,0],"gustTime":{"hour":15,"minute":22},"gustDirection":[6,0],"gust":[5.7,0]},"20261221034000":{"prefNumber":82,"observationNumber":182,"pressure":[1014.8,0],"normalPressure":[1016.6,0],"temp":[9.7,0],"humidity":[83,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[6.0,0],"windDirection":[6,0],"wind":[2.2,0],"maxTempTime":{"hour":18,"minute":40},"maxTemp":[9.7,0],"minTempTime":{"hour":17,"minute":3},"minTemp":[8.9,0],"gustTime":{"hour":15,"minute":22},"gustDirection":[6,0],"gust":[5.7,0]},"20261221035000":{"prefNumber":82,"observationNumber":182,"pressure":[1014.8,0],"normalPressure":[1016.6,0],"temp":[9.5,0],"humidity":[84,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[6.0,0],"windDirection":[6,0],"wind":[2.0,0],"maxTempTime":{"hour":18,"minute":44},"maxTemp":[9.8,0],"minTempTime":{"hour":17,"minute":3},"minTemp":[8.9,0],"gustTime":{"hour":15,"minute":22},"gustDirection":[6,0],"gust":[5.7,0]},"20261221040000":{"prefNumber":82,"observationNumber":182,"pressure":[1014.8,0],"normalPressure":[1016.6,0],"temp":[9.5,0],"humidity":[85,0],"visibility":[20000.0,0],"snow":[0,0],"weather":[0,0],"snow1h":[0,0],"snow6h":[0,0],"snow12h":[0,0],"snow24h":[0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[6.0,0],"windDirection":[5,0],"wind":[2.5,0],"maxTempTime":{"hour":18,"minute":44},"maxTemp":[9.8,0],"minTempTime":{"hour":17,"minute":3},"minTemp":[8.9,0],"gustTime":{"hour":15,"minute":22},"gustDirection":[6,0],"gust":[5.7,0]},"20261221041000":{"prefNumber":82,"observationNumber":182,"pressure":[1014.7,0],"normalPressure":[1016.5,0],"temp":[9.7,0],"humidity":[83,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[6.0,0],"windDirection":[6,0],"wind":[2.8,0],"maxTempTime":{"hour":18,"minute":44},"maxTemp":[9.8,0],"minTempTime":{"hour":17,"minute":3},"minTemp":[8.9,0],"gustTime":{"hour":15,"minute":22},"gustDirection":[6,0],"gust":[5.7,0]},"20261221042000":{"prefNumber":82,"observationNumber":182,"pressure":[1014.5,0],"normalPressure":[1016.3,0],"temp":[10.2,0],"humidity":[78,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[5.5,0],"windDirection":[6,0],"wind":[3.5,0],"maxTempTime":{"hour":19,"minute":20},"maxTemp":[10.2,0],"minTempTime":{"hour":17,"minute":3},"minTemp":[8.9,0],"gustTime":{"hour":19,"minute":18},"gustDirection":[6,0],"gust":[6.3,0]},"20261221043000":{"prefNumber":82,"observationNumber":182,"pressure":[1014.5,0],"normalPressure":[1016.3,0],"temp":[9.8,0],"humidity":[82,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[5.5,0],"windDirection":[6,0],"wind":[4.0,0],"maxTempTime":{"hour":19,"minute":24},"maxTemp":[10.2,0],"minTempTime":{"hour":17,"minute":3},"minTemp":[8.9,0],"gustTime":{"hour":19,"minute":26},"gustDirection":[6,0],"gust":[7.3,0]},"20261221044000":{"prefNumber":82,"observationNumber":182,"pressure":[1014.5,0],"normalPressure":[1016.3,0],"temp":[10.4,0],"humidity":[77,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[5.5,0],"windDirection":[5,0],"wind":[3.8,0],"maxTempTime":{"hour":19,"minute":40},"maxTemp":[10.4,0],"minTempTime":{"hour":17,"minute":3},"minTemp":[8.9,0],"gustTime":{"hour":19,"minute":35},"gustDirection":[6,0],"gust":[7.6,0]},"20261221045000":{"prefNumber":82,"observationNumber":182,"pressure":[1015.0,0],"normalPressure":[1016.8,0],"temp":[9.2,0],"humidity":[88,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[5.5,0],"windDirection":[1,0],"wind":[5.1,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":17,"minute":3},"minTemp":[8.9,0],"gustTime":{"hour":19,"minute":50},"gustDirection":[1,0],"gust":[14.8,0]},"20261221050000":{"prefNumber":82,"observationNumber":182,"pressure":[1015.4,0],"normalPressure":[1017.2,0],"temp":[8.4,0],"humidity":[90,0],"visibility":[8780.0,0],"snow":[0,0],"weather":[7,0],"snow1h":[0,0],"snow6h":[0,0],"snow12h":[0,0],"snow24h":[0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.5,0],"precipitation1h":[0.5,0],"precipitation3h":[0.5,0],"precipitation24h":[5.5,0],"windDirection":[1,0],"wind":[11.1,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":20,"minute":0},"minTemp":[8.4,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]}}
+""";
+
+    public const string ExpectedFukuoka20261221T0512Json = """
+{
+ "office": "400000",
+ "class10": "400010",
+ "forecastStation": "82182",
+ "forecastStationKm": 2.5,
+ "weekArea": "400000",
+ "weekStation": "82182",
+ "reportDatetime": "2026-12-21T05:00:00+09:00",
+ "current": {
+  "temp": 8.4,
+  "observedAt": "2026-12-21T05:00:00+09:00"
+ },
+ "days": [
+  {
+   "date": "2026-12-21",
+   "code": "302",
+   "detail": "雨昼過ぎから時々くもり所により夕方まで雷を伴う",
+   "pop": 70.0,
+   "high": 12.0,
+   "highSource": "forecast",
+   "low": 8.4,
+   "lowSource": "observed"
+  },
+  {
+   "date": "2026-12-22",
+   "code": "201",
+   "detail": "くもり時々晴れ",
+   "pop": 0.0,
+   "high": 13.0,
+   "highSource": "forecast",
+   "low": 7.0,
+   "lowSource": "forecast"
+  },
+  {
+   "date": "2026-12-23",
+   "code": "101",
+   "detail": null,
+   "pop": 20.0,
+   "high": 16.0,
+   "highSource": "forecast",
+   "low": 7.0,
+   "lowSource": "forecast"
+  },
+  {
+   "date": "2026-12-24",
+   "code": "200",
+   "detail": null,
+   "pop": 40.0,
+   "high": 16.0,
+   "highSource": "forecast",
+   "low": 9.0,
+   "lowSource": "forecast"
+  },
+  {
+   "date": "2026-12-25",
+   "code": "202",
+   "detail": null,
+   "pop": 60.0,
+   "high": 14.0,
+   "highSource": "forecast",
+   "low": 8.0,
+   "lowSource": "forecast"
+  },
+  {
+   "date": "2026-12-26",
+   "code": "206",
+   "detail": null,
+   "pop": 50.0,
+   "high": 11.0,
+   "highSource": "forecast",
+   "low": 5.0,
+   "lowSource": "forecast"
+  },
+  {
+   "date": "2026-12-27",
+   "code": "206",
+   "detail": null,
+   "pop": 50.0,
+   "high": 8.0,
+   "highSource": "forecast",
+   "low": 4.0,
+   "lowSource": "forecast"
+  }
+ ]
+}
+""";
+
+    public const string ForecastFukuoka20261221T1100Json = """
+[{"publishingOffice":"福岡管区気象台","reportDatetime":"2026-12-21T11:00:00+09:00","timeSeries":[{"timeDefines":["2026-12-21T11:00:00+09:00","2026-12-22T00:00:00+09:00","2026-12-23T00:00:00+09:00"],"areas":[{"area":{"name":"福岡地方","code":"400010"},"weatherCodes":["203","201","101"],"weathers":["くもり　昼過ぎ　から　夕方　雨　所により　夕方　まで　雷　を伴う","くもり　時々　晴れ","晴れ　時々　くもり"],"winds":["北の風　海上　では　北の風　やや強く","南東の風　後　北の風","東の風　後　北の風"],"waves":["３メートル　後　１．５メートル","１．５メートル　後　１メートル","１メートル"]},{"area":{"name":"北九州地方","code":"400020"},"weatherCodes":["203","201","101"],"weathers":["くもり　昼過ぎ　から　夕方　雨　所により　夕方　まで　雷　を伴う","くもり　時々　晴れ","晴れ　時々　くもり"],"winds":["西の風　北九州・遠賀地区　では　北の風　やや強く","西の風","南の風　後　北の風"],"waves":["３メートル　後　１．５メートル　ただし　瀬戸内側　では　１メートル　後　０．５メートル","１．５メートル　後　１メートル　ただし　瀬戸内側　では　０．５メートル","１メートル　ただし　瀬戸内側　では　０．５メートル"]},{"area":{"name":"筑豊地方","code":"400030"},"weatherCodes":["200","100","101"],"weathers":["くもり　所により　雨　で　雷を伴う","晴れ　明け方　まで　くもり","晴れ　時々　くもり"],"winds":["東の風　後　北の風","南の風　日中　西の風","南の風　後　北の風"]},{"area":{"name":"筑後地方","code":"400040"},"weatherCodes":["200","100","101"],"weathers":["くもり　所により　夕方　まで　雨　で　雷を伴う","晴れ","晴れ　時々　くもり"],"winds":["北の風","北の風","北東の風　後　北の風"],"waves":["０．５メートル","０．５メートル","０．５メートル"]}]},{"timeDefines":["2026-12-21T12:00:00+09:00","2026-12-21T18:00:00+09:00","2026-12-22T00:00:00+09:00","2026-12-22T06:00:00+09:00","2026-12-22T12:00:00+09:00","2026-12-22T18:00:00+09:00"],"areas":[{"area":{"name":"福岡地方","code":"400010"},"pops":["50","20","10","10","10","0"]},{"area":{"name":"北九州地方","code":"400020"},"pops":["50","20","10","10","10","0"]},{"area":{"name":"筑豊地方","code":"400030"},"pops":["30","20","10","10","10","0"]},{"area":{"name":"筑後地方","code":"400040"},"pops":["20","10","0","0","0","0"]}]},{"timeDefines":["2026-12-21T09:00:00+09:00","2026-12-21T00:00:00+09:00","2026-12-22T00:00:00+09:00","2026-12-22T09:00:00+09:00"],"areas":[{"area":{"name":"福岡","code":"82182"},"temps":["12","12","7","13"]},{"area":{"name":"八幡","code":"82056"},"temps":["12","12","6","12"]},{"area":{"name":"飯塚","code":"82136"},"temps":["12","12","4","13"]},{"area":{"name":"久留米","code":"82306"},"temps":["12","12","4","14"]}]}]},{"publishingOffice":"福岡管区気象台","reportDatetime":"2026-12-21T11:00:00+09:00","timeSeries":[{"timeDefines":["2026-12-22T00:00:00+09:00","2026-12-23T00:00:00+09:00","2026-12-24T00:00:00+09:00","2026-12-25T00:00:00+09:00","2026-12-26T00:00:00+09:00","2026-12-27T00:00:00+09:00","2026-12-28T00:00:00+09:00"],"areas":[{"area":{"name":"福岡県","code":"400000"},"weatherCodes":["201","101","200","202","206","206","200"],"pops":["","20","40","70","50","50","40"],"reliabilities":["","","B","A","C","C","B"]}]},{"timeDefines":["2026-12-22T00:00:00+09:00","2026-12-23T00:00:00+09:00","2026-12-24T00:00:00+09:00","2026-12-25T00:00:00+09:00","2026-12-26T00:00:00+09:00","2026-12-27T00:00:00+09:00","2026-12-28T00:00:00+09:00"],"areas":[{"area":{"name":"福岡","code":"82182"},"tempsMin":["","7","9","8","3","2","4"],"tempsMinUpper":["","8","10","9","5","4","6"],"tempsMinLower":["","4","7","6","1","0","1"],"tempsMax":["","15","16","13","10","7","10"],"tempsMaxUpper":["","17","18","17","12","10","13"],"tempsMaxLower":["","13","15","12","8","5","8"]}]}],"tempAverage":{"areas":[{"area":{"name":"福岡","code":"82182"},"min":"4.9","max":"11.7"}]},"precipAverage":{"areas":[{"area":{"name":"福岡","code":"82182"},"min":"4.6","max":"14.7"}]}}]
+""";
+
+    public const string PointFukuoka20261221_09Json = """
+{"20261221090000":{"prefNumber":82,"observationNumber":182,"pressure":[1021.3,0],"normalPressure":[1023.1,0],"temp":[8.2,0],"humidity":[76,0],"visibility":[20000.0,0],"snow":[0,0],"weather":[7,0],"snow1h":[0,0],"snow6h":[0,0],"snow12h":[0,0],"snow24h":[0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[2,0],"wind":[2.0,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]},"20261221091000":{"prefNumber":82,"observationNumber":182,"pressure":[1021.3,0],"normalPressure":[1023.1,0],"temp":[8.2,0],"humidity":[75,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[2,0],"wind":[2.2,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]},"20261221092000":{"prefNumber":82,"observationNumber":182,"pressure":[1021.5,0],"normalPressure":[1023.3,0],"temp":[8.5,0],"humidity":[76,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[2,0],"wind":[1.9,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]},"20261221093000":{"prefNumber":82,"observationNumber":182,"pressure":[1021.6,0],"normalPressure":[1023.4,0],"temp":[8.4,0],"humidity":[73,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[2,0],"wind":[0.8,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]},"20261221094000":{"prefNumber":82,"observationNumber":182,"pressure":[1021.8,0],"normalPressure":[1023.6,0],"temp":[8.6,0],"humidity":[74,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[2,0],"wind":[1.7,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]},"20261221095000":{"prefNumber":82,"observationNumber":182,"pressure":[1022.0,0],"normalPressure":[1023.8,0],"temp":[8.6,0],"humidity":[74,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[1,0],"wind":[2.7,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]},"20261221100000":{"prefNumber":82,"observationNumber":182,"pressure":[1022.2,0],"normalPressure":[1024.0,0],"temp":[8.8,0],"humidity":[74,0],"visibility":[20000.0,0],"snow":[0,0],"weather":[1,0],"snow1h":[0,0],"snow6h":[0,0],"snow12h":[0,0],"snow24h":[0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[1,0],"wind":[4.1,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]},"20261221101000":{"prefNumber":82,"observationNumber":182,"pressure":[1022.2,0],"normalPressure":[1024.0,0],"temp":[8.8,0],"humidity":[76,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[1,0],"wind":[3.1,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]},"20261221102000":{"prefNumber":82,"observationNumber":182,"pressure":[1022.3,0],"normalPressure":[1024.1,0],"temp":[8.9,0],"humidity":[71,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[1,0],"wind":[1.9,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]},"20261221103000":{"prefNumber":82,"observationNumber":182,"pressure":[1022.3,0],"normalPressure":[1024.1,0],"temp":[9.1,0],"humidity":[72,0],"visibility":[20000.0,0],"sun10m":[0,0],"sun1h":[0.0,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[2,0],"wind":[2.3,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]},"20261221104000":{"prefNumber":82,"observationNumber":182,"pressure":[1022.3,0],"normalPressure":[1024.1,0],"temp":[9.4,0],"humidity":[73,0],"visibility":[20000.0,0],"sun10m":[3,0],"sun1h":[0.1,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[2,0],"wind":[2.1,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]},"20261221105000":{"prefNumber":82,"observationNumber":182,"pressure":[1022.4,0],"normalPressure":[1024.2,0],"temp":[9.4,0],"humidity":[70,0],"visibility":[20000.0,0],"sun10m":[10,0],"sun1h":[0.2,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[2,0],"wind":[3.2,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]},"20261221110000":{"prefNumber":82,"observationNumber":182,"pressure":[1022.3,0],"normalPressure":[1024.1,0],"temp":[9.7,0],"humidity":[68,0],"visibility":[20000.0,0],"snow":[0,0],"weather":[0,0],"snow1h":[0,0],"snow6h":[0,0],"snow12h":[0,0],"snow24h":[0,0],"sun10m":[5,0],"sun1h":[0.3,0],"precipitation10m":[0.0,0],"precipitation1h":[0.0,0],"precipitation3h":[0.0,0],"precipitation24h":[10.5,0],"windDirection":[2,0],"wind":[3.7,0],"maxTempTime":{"hour":19,"minute":41},"maxTemp":[10.4,0],"minTempTime":{"hour":21,"minute":18},"minTemp":[7.6,0],"gustTime":{"hour":19,"minute":58},"gustDirection":[16,0],"gust":[20.4,0]}}
+""";
+
+    public const string ExpectedFukuoka20261221T1112Json = """
+{
+ "office": "400000",
+ "class10": "400010",
+ "forecastStation": "82182",
+ "forecastStationKm": 2.5,
+ "weekArea": "400000",
+ "weekStation": "82182",
+ "reportDatetime": "2026-12-21T11:00:00+09:00",
+ "current": {
+  "temp": 9.7,
+  "observedAt": "2026-12-21T11:00:00+09:00"
+ },
+ "days": [
+  {
+   "date": "2026-12-21",
+   "code": "203",
+   "detail": "くもり昼過ぎから夕方雨所により夕方まで雷を伴う",
+   "pop": 50.0,
+   "high": 12.0,
+   "highSource": "forecast",
+   "low": 7.6,
+   "lowSource": "observed"
+  },
+  {
+   "date": "2026-12-22",
+   "code": "201",
+   "detail": "くもり時々晴れ",
+   "pop": 10.0,
+   "high": 13.0,
+   "highSource": "forecast",
+   "low": 7.0,
+   "lowSource": "forecast"
+  },
+  {
+   "date": "2026-12-23",
+   "code": "101",
+   "detail": "晴れ時々くもり",
+   "pop": 20.0,
+   "high": 15.0,
+   "highSource": "forecast",
+   "low": 7.0,
+   "lowSource": "forecast"
+  },
+  {
+   "date": "2026-12-24",
+   "code": "200",
+   "detail": null,
+   "pop": 40.0,
+   "high": 16.0,
+   "highSource": "forecast",
+   "low": 9.0,
+   "lowSource": "forecast"
+  },
+  {
+   "date": "2026-12-25",
+   "code": "202",
+   "detail": null,
+   "pop": 70.0,
+   "high": 13.0,
+   "highSource": "forecast",
+   "low": 8.0,
+   "lowSource": "forecast"
+  },
+  {
+   "date": "2026-12-26",
+   "code": "206",
+   "detail": null,
+   "pop": 50.0,
+   "high": 10.0,
+   "highSource": "forecast",
+   "low": 3.0,
+   "lowSource": "forecast"
+  },
+  {
+   "date": "2026-12-27",
+   "code": "206",
+   "detail": null,
+   "pop": 50.0,
+   "high": 7.0,
+   "highSource": "forecast",
+   "low": 2.0,
+   "lowSource": "forecast"
+  },
+  {
+   "date": "2026-12-28",
+   "code": "200",
+   "detail": null,
+   "pop": 40.0,
+   "high": 10.0,
+   "highSource": "forecast",
+   "low": 4.0,
+   "lowSource": "forecast"
+  }
+ ]
+}
+""";
 }
