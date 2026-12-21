@@ -136,17 +136,24 @@ internal static class CodexRouteCheckCleanupVerifier
         var junctionRoot = Path.Combine(root, "junctions");
         Directory.CreateDirectory(junctionRoot);
         var linkedHome = Path.Combine(junctionRoot, Guid.NewGuid().ToString("N"));
-        await CreateJunctionAsync(linkedHome, target);
         var linkedRoot = Path.Combine(root, "linked-root");
-        await CreateJunctionAsync(linkedRoot, target);
-        var later = DateTime.UtcNow.AddHours(2);
-        CodexVoiceToolRouteProbe.RemoveAbandonedHomes(junctionRoot, later, CodexVoiceToolRouteProbe.AbandonedHomeAge);
-        Require(Directory.Exists(linkedHome) && File.Exists(Path.Combine(target, "keep.txt")), "a linked home is left alone");
-        CodexVoiceToolRouteProbe.RemoveAbandonedHomes(linkedRoot, later, CodexVoiceToolRouteProbe.AbandonedHomeAge);
-        Require(Directory.Exists(behindLink), "a linked root is not swept");
-        // Remove the links themselves first: the final recursive delete left the folder holding a junction behind.
-        Directory.Delete(linkedHome);
-        Directory.Delete(linkedRoot);
+        try
+        {
+            await CreateJunctionAsync(linkedHome, target);
+            await CreateJunctionAsync(linkedRoot, target);
+            var later = DateTime.UtcNow.AddHours(2);
+            CodexVoiceToolRouteProbe.RemoveAbandonedHomes(junctionRoot, later, CodexVoiceToolRouteProbe.AbandonedHomeAge);
+            Require(Directory.Exists(linkedHome) && File.Exists(Path.Combine(target, "keep.txt")), "a linked home is left alone");
+            CodexVoiceToolRouteProbe.RemoveAbandonedHomes(linkedRoot, later, CodexVoiceToolRouteProbe.AbandonedHomeAge);
+            Require(Directory.Exists(behindLink), "a linked root is not swept");
+        }
+        finally
+        {
+            // Remove the links themselves first: the final recursive delete left the folder holding a junction behind.
+            foreach (var link in new[] { linkedHome, linkedRoot })
+                try { if (Directory.Exists(link)) Directory.Delete(link); }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+        }
 
         // CI has no installed codex.exe; on a PC that has one, the real probe must leave nothing behind either.
         var identity = CodexExecutableResolver.Resolve();
