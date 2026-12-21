@@ -33,14 +33,14 @@
   - `script/verify_voice_foundation.py` と `git diff --check` が合格。
   - 本物の `%APPDATA%\HoverPocket\CodexVoice\RouteChecks` は、作業の前とあとで69フォルダーのまま、名前の差は0件（検証はすべて一時フォルダーを使い、本物の利用データには書いていない）。一時フォルダーの `HoverPocket-RouteChecks-*` は残っていない。本番のアプリ（0.2.27）は止めていない。
 - 最初の版 `46f3696` の状態で、`.github/workflows/windows-verify.yml` と同じ確認を手元で流し、全部合格した（Pairing、Confinementの構文とSelfTest、プロビジョニングが閉じて失敗する2通り、サンドボックスの補助の契約と終了コード21、Weather.Core、`verify_asset_sync.ps1`、`node --check` 10件と2つの契約スクリプト、`--verify` の capabilities・broker・pocket-surface・timer・pc-monitor・capture-destination・ui-model・settings・ailane・voice・updater、Debugの voice-e2e-isolation、音声E2Eの構文、署名の契約）。そのあとの変更は確認の処理と検証の2ファイルだけなので、通しでは流し直さず、上のビルドと `--verify voice` などだけを流した（CIで流れるもののうち、この2つのファイルを使うのは `--verify voice` と `script/verify_voice_foundation.py` だけであることを検索で確かめた）。
-- CIでは、本物の `codex.exe` を2回動かす部分は飛ぶと判断した。`CodexExecutableResolver` はPATHと決まった場所だけを探す。CIの固定版のCodex 0.145.0 は `RUNNER_TEMP` に置かれ、`HOVERPOCKET_CODEX_BIN` で渡されるだけでPATHには入らない（ソースとワークフローから判断し、CIの記録では確かめていない）。
+- CIでは、本物の `codex.exe` を2回動かす部分は飛ぶと判断した。`CodexExecutableResolver` はPATHと決まった場所だけを探す。CIの固定版のCodex 0.145.0 は `RUNNER_TEMP` に置かれ、`HOVERPOCKET_CODEX_BIN` で渡されるだけでPATHには入らない。PR #61 のCIの記録で、後始末の確認の行が `installed Codex: skipped (codex.exe not found)` で終わることを確かめた。
 - 途中の失敗:
   - 1回目の通しの確認で `--verify voice` だけが失敗した。壊したビルドのために書き換えたソースを `Copy-Item` で戻したとき、更新日時も古いまま戻り、MSBuildが作り直さなかった。片付けを外したDLLのまま流れていた。更新日時を今にして作り直し、通しで流し直して合格した。以後の戻しは `git checkout` で行った。
   - ジャンクションの確認を足した直後、`--verify voice` は合格するのに、一時フォルダーが毎回残った（空の `junctions` フォルダー）。ジャンクションのリンクを残したまま一時フォルダー全体を再帰削除すると、このアプリ（.NET 10）では消し切れなかった（PowerShellの .NET 11 では同じ形でも消えた）。リンクを finally で先に消すように直し、3回続けて流して残らないことと、壊したビルドで失敗したときも残らないことを確かめた。開発中に残った空のフォルダー6つはごみ箱へ移した。
 - 飛ばしたもの: 固定版のCodex 0.145.0 をnpmから落とす確認（管理者でないサンドボックスの確認と `--verify-vendor-closure`）と、MSIのビルド（WiXのSDKがNuGetのキャッシュにない）。どちらもダウンロードが要り、今回の変更とは関係しない。GitHubのCIでは流れる。
 - `--verify ui`（本物のマウスとキーボードを動かす）:
   - 最初の版で3回流した。1回目は素材の一覧の確認（`AssetInteractionVerifier.cs` の165行目、本物のクリックのあとカードが選ばれるのを待つところ）で時間切れ。流しているあいだ、前面の窓がClaudeのアプリとHoverPocketのあいだで何度も入れ替わっていた。2回目は、1回目のスクリーンショットが記録のフォルダーに残っていて同じ名前で作れず、早くに止まった（手元の流し方の誤り）。3回目は新しいフォルダーで流し、合格した（`PASS ui verify`。ほかの検証の起動はなし）。`--verify ui` の通常の流れは、今回変えた確認の処理を呼ばない（呼ぶのは本物のログイン情報を使う別の検証モードだけ）。
-  - そのあと、ユーザーから「修正のたびに操作のテストが何回も走ってPCが操作できなくなるので、要らないならやめてほしい」との指示があった（依頼元のセッション経由）。このPCでは `--verify ui` を流さない。最後のコミットの `--verify ui` は流しておらず、プッシュのあとにGitHubのCI（Verify Windows の「Verify rendered WebView UI」）が流す。
+  - そのあと、ユーザーから「修正のたびに操作のテストが何回も走ってPCが操作できなくなるので、要らないならやめてほしい」との指示があった（依頼元のセッション経由）。このPCでは `--verify ui` を流さない。最後のコミットの `--verify ui` は、PR #61 のGitHubのCI（Verify Windows の「Verify rendered WebView UI」）で合格した。
   - `HOVERPOCKET_*_VERIFY_ONLY` で一部だけ流すUIの検証（音声ライブラリ、チャット欄など）も流していない。これらはCIになく、機能を変えたときだけユーザーの了承を得て流す決まりになった。今回変えた確認の処理は、`--verify voice` が本物のCodexで確かめている。
 
 ## 別社AIのレビュー
@@ -63,10 +63,16 @@ $root = Join-Path $env:APPDATA 'HoverPocket\CodexVoice\RouteChecks'
 Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^[0-9a-f]{32}$' -and $_.CreationTime -lt (Get-Date).AddHours(-1) } | ForEach-Object { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($_.FullName, 'OnlyErrorDialogs', 'SendToRecycleBin') }
 ```
 
+## PRと取り込み
+
+- ユーザーの「プッシュしてPR」で、ブランチをプッシュして [PR #61](https://github.com/shotaro311/hover-pocket/pull/61) を作った。プッシュしたブランチの先頭（`2f2ead6`）が手元と同じことと、PRの本文が下書きと同じことを読み直して確かめた。作業中に `origin/main` へ入ったAGENTS.mdの決まり（`bf3a549` まで）は、その前に `872fce6` で取り込んだ。
+- PRのCI（Verify Windows、`2f2ead6`、6分48秒）は合格した。`--verify voice` の後始末の確認、音声E2Eの分離の確認、`--verify ui`（Verify rendered WebView UI）を含む。GitHubのCodexの自動レビューは、`2f2ead6` で指摘0件だった。
+- ユーザーの「取り込む」で、PR #61 をスカッシュで取り込んだ（`4a075fb`）。mainの中身がPRの最新のコミットと同じことを確かめた。
+
 ## 残り
 
-- ユーザーの「プッシュしてPR」で、このブランチをプッシュしてPRを作った。`--verify ui` を含むCIの結果はPRで確かめる。取り込みと配信はまだ（ユーザーの指示待ち）。
-- `origin/main`（`bf3a549` まで。AGENTS.md の決まりの追加）は `872fce6` で取り込み済みで、取り込みの試しでは衝突しない。設定の窓の競合を直している別のブランチ（PR #60）も `progress/progress.md` の先頭へ書き足すので、先に取り込まれた方のあとで、もう一方の先頭が重なる（両方の項目を残せば解ける）。
+- 配信はまだ（版は上げていない）。直した版を入れると、既存の69フォルダーは最初の確認で消える（上の「既存のフォルダーの片付け」）。
+- PR #60（設定の窓の競合の修正、まだ取り込んでいない）は、`progress/progress.md` の先頭がこの取り込みと重なる。両方の項目を残せば解ける。
 - 気づいた別件（手を付けていない）:
   - `VoiceNativeVerifier`（`--verify voice` の一部）が `%TEMP%\HoverPocket-VoiceNative-<GUID>` を作ったまま消さない。
   - `--verify ui`・`shell`・`display` の二重起動を防ぐ仕組みは、どのworktreeのビルドでも同じ名前を使う。先に検証が動いていると、あとから起動した方は何もせずに終了コード0で終わり、先の検証には「パネルを出す」要求が届く。
