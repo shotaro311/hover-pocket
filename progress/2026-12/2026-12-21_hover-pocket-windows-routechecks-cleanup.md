@@ -32,7 +32,8 @@
   - 確認が効いていることの確認（壊したビルド）: 入り口の片付けを消すと `the probe entry sweeps abandoned homes`、使い捨てのホームを通さないと `the probe entry removes its own home`、使用中の印を見ないと `a home in use survives a sweep after a clock jump`、再解析ポイントの判定を消すと `a linked home is left alone`、置き場のパスの検査を消すと `a linked root is not swept` で、どれも `--verify voice` が終了コード1になった。どれもCIでも流れる部分の確認。元に戻して作り直したビルドは合格。`5d3cf20` と `36c37f6` の両方で流し、結果は同じだった。最初の版でも、自分のホームを消す処理と片付けを外したビルドが失敗することを確かめた。
   - `script/verify_voice_foundation.py` と `git diff --check` が合格。
   - 本物の `%APPDATA%\HoverPocket\CodexVoice\RouteChecks` は、作業の前とあとで69フォルダーのまま、名前の差は0件（検証はすべて一時フォルダーを使い、本物の利用データには書いていない）。一時フォルダーの `HoverPocket-RouteChecks-*` は残っていない。本番のアプリ（0.2.27）は止めていない。
-- 最初の版 `46f3696` の状態で、`.github/workflows/windows-verify.yml` と同じ確認を手元で流し、全部合格した（Pairing、Confinementの構文とSelfTest、プロビジョニングが閉じて失敗する2通り、サンドボックスの補助の契約と終了コード21、Weather.Core、`verify_asset_sync.ps1`、`node --check` 10件と2つの契約スクリプト、`--verify` の capabilities・broker・pocket-surface・timer・pc-monitor・capture-destination・ui-model・settings・ailane・voice・updater、Debugの voice-e2e-isolation、音声E2Eの構文、署名の契約）。そのあとの変更は確認の処理と検証の2ファイルだけなので、通しでは流し直さず、上のビルドと `--verify voice` などだけを流した。
+- 最初の版 `46f3696` の状態で、`.github/workflows/windows-verify.yml` と同じ確認を手元で流し、全部合格した（Pairing、Confinementの構文とSelfTest、プロビジョニングが閉じて失敗する2通り、サンドボックスの補助の契約と終了コード21、Weather.Core、`verify_asset_sync.ps1`、`node --check` 10件と2つの契約スクリプト、`--verify` の capabilities・broker・pocket-surface・timer・pc-monitor・capture-destination・ui-model・settings・ailane・voice・updater、Debugの voice-e2e-isolation、音声E2Eの構文、署名の契約）。そのあとの変更は確認の処理と検証の2ファイルだけなので、通しでは流し直さず、上のビルドと `--verify voice` などだけを流した（CIで流れるもののうち、この2つのファイルを使うのは `--verify voice` と `script/verify_voice_foundation.py` だけであることを検索で確かめた）。
+- CIでは、本物の `codex.exe` を2回動かす部分は飛ぶと判断した。`CodexExecutableResolver` はPATHと決まった場所だけを探す。CIの固定版のCodex 0.145.0 は `RUNNER_TEMP` に置かれ、`HOVERPOCKET_CODEX_BIN` で渡されるだけでPATHには入らない（ソースとワークフローから判断し、CIの記録では確かめていない）。
 - 途中の失敗:
   - 1回目の通しの確認で `--verify voice` だけが失敗した。壊したビルドのために書き換えたソースを `Copy-Item` で戻したとき、更新日時も古いまま戻り、MSBuildが作り直さなかった。片付けを外したDLLのまま流れていた。更新日時を今にして作り直し、通しで流し直して合格した。以後の戻しは `git checkout` で行った。
   - ジャンクションの確認を足した直後、`--verify voice` は合格するのに、一時フォルダーが毎回残った（空の `junctions` フォルダー）。ジャンクションのリンクを残したまま一時フォルダー全体を再帰削除すると、このアプリ（.NET 10）では消し切れなかった（PowerShellの .NET 11 では同じ形でも消えた）。リンクを finally で先に消すように直し、3回続けて流して残らないことと、壊したビルドで失敗したときも残らないことを確かめた。開発中に残った空のフォルダー6つはごみ箱へ移した。
@@ -64,9 +65,9 @@ Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^[0
 
 ## 残り
 
-- プッシュ、PR、配信はしていない（ユーザーの指示待ち）。プッシュすれば、GitHubのCIで `--verify ui` を含む確認が流れる。
+- プッシュ、PR、配信はしていない（ユーザーの指示待ち）。`windows/**` を変えたPRを作れば、GitHubのCIで `--verify ui` を含む確認が流れる。PRの前に確かめたいときは、AGENTS.md の決まりのとおり、ユーザーに確かめてからブランチを push して `gh workflow run windows-verify.yml --ref claude/win-voice-routechecks-cleanup` で流す。
+- `origin/main`（`bf3a549` まで。AGENTS.md の決まりの追加）は `872fce6` で取り込み済みで、取り込みの試しでは衝突しない。設定の窓の競合を直している別のブランチも `progress/progress.md` の先頭へ書き足すので、先に取り込まれた方のあとで、もう一方の先頭が重なる（両方の項目を残せば解ける）。
 - 気づいた別件（手を付けていない）:
   - `VoiceNativeVerifier`（`--verify voice` の一部）が `%TEMP%\HoverPocket-VoiceNative-<GUID>` を作ったまま消さない。
   - `--verify ui`・`shell`・`display` の二重起動を防ぐ仕組みは、どのworktreeのビルドでも同じ名前を使う。先に検証が動いていると、あとから起動した方は何もせずに終了コード0で終わり、先の検証には「パネルを出す」要求が届く。
   - `CodexAppServerClient` の既存の隙間（Neonの提案2: ジョブへの割り当てに失敗したときの終了待ち、親だけ先に終わったときの子の止め方、`Kill(entireProcessTree)` の `AggregateException`）。
-  - `progress/progress.md` の先頭は、同じ日に別のブランチ（設定の窓の競合の修正）も書き足すので、取り込むときに重なる。
