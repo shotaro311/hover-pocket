@@ -71,7 +71,7 @@ Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^[0
 
 ## 残り
 
-- ユーザーの「配信して」で、Windows 0.2.28として配信した（[配信記録](2026-12-21_hover-pocket-windows-0228-release.md)）。この端末はまだ0.2.27で、`RouteChecks` には71フォルダーある（配信の時点）。0.2.28を入れると、最初の確認で消える（上の「既存のフォルダーの片付け」）。
+- ユーザーの「配信して」で、Windows 0.2.28として配信した（[配信記録](2026-12-21_hover-pocket-windows-0228-release.md)）。「更新して」でこの端末を0.2.28へ更新すると、起動直後の最初の確認で、溜まっていた71フォルダー（5,017ファイル）がごみ箱を通さずに消え、`RouteChecks` は空になった。確認自身のフォルダーも残っていない。消えたフォルダーの写しは、更新の前の退避（メインのチェックアウトの `artifacts/release-0.2.28-20261221/`、Git管理外）にある。
 - PR #60（設定の窓の競合の修正、まだ取り込んでいない）は、`progress/progress.md` の先頭がこの取り込みと重なる。両方の項目を残せば解ける。
 - 気づいた別件（手を付けていない）:
   - `VoiceNativeVerifier`（`--verify voice` の一部）が `%TEMP%\HoverPocket-VoiceNative-<GUID>` を作ったまま消さない。
