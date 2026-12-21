@@ -1,9 +1,12 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using HoverPocket.Shell.Services;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.DirectX.Direct3D11;
 using Windows.Graphics.Imaging;
+using Windows.Security.Authorization.AppCapabilityAccess;
 using Windows.Storage.Streams;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -16,6 +19,14 @@ internal sealed class WindowsGraphicsCapturePreviewService : IMediaPreviewServic
 {
     private static readonly TimeSpan FirstFrameTimeout = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan PreviewFrameInterval = TimeSpan.FromMilliseconds(100);
+    private const int MaxBorderlessAccessRequests = 3;
+    private static readonly object BorderlessAccessSync = new();
+    // Asked when the service is created, so starting a preview never waits for the answer.
+    // true: allowed (if the user revokes it later, Windows draws the border anyway); false: not allowed;
+    // null: the request failed and is asked again at the next start, up to three requests in all,
+    // so a lasting failure is not retried and logged on every fallback refresh.
+    private static Task<bool?>? _borderlessAccess;
+    private static int _borderlessAccessRequests;
     private readonly object _sync = new();
     private IDirect3DDevice? _device;
     private GraphicsCaptureItem? _item;
@@ -40,6 +51,11 @@ internal sealed class WindowsGraphicsCapturePreviewService : IMediaPreviewServic
     public event EventHandler<MediaPreviewFrame>? FrameArrived;
 
     public MediaPreviewState CurrentState { get; private set; } = MediaPreviewState.Inactive;
+
+    public WindowsGraphicsCapturePreviewService()
+    {
+        RequestBorderlessAccessIfNeeded();
+    }
 
     public async Task StartAsync(MediaSessionState media, CancellationToken cancellationToken)
     {
@@ -71,6 +87,7 @@ internal sealed class WindowsGraphicsCapturePreviewService : IMediaPreviewServic
             return;
         }
 
+        RequestBorderlessAccessIfNeeded();
         try
         {
             var captureCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -85,6 +102,20 @@ internal sealed class WindowsGraphicsCapturePreviewService : IMediaPreviewServic
             if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
             {
                 captureSession.IsCursorCaptureEnabled = false;
+            }
+
+            // Without this, Windows frames the media app's own window for as long as the preview runs.
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348) && IsBorderlessCaptureAllowed())
+            {
+                try
+                {
+                    captureSession.IsBorderRequired = false;
+                }
+                catch (Exception ex)
+                {
+                    // Best effort: the preview still runs, with the border.
+                    AppDiagnostics.Record("controls.preview.borderless.set.failed", ex);
+                }
             }
 
             lock (_sync)
@@ -456,6 +487,44 @@ internal sealed class WindowsGraphicsCapturePreviewService : IMediaPreviewServic
 
     private static TaskCompletionSource NewFirstFrameSource() =>
         new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private static bool IsBorderlessCaptureAllowed() =>
+        Volatile.Read(ref _borderlessAccess) is { IsCompletedSuccessfully: true, Result: true };
+
+    private static void RequestBorderlessAccessIfNeeded()
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
+        {
+            return;
+        }
+
+        lock (BorderlessAccessSync)
+        {
+            if (_borderlessAccessRequests < MaxBorderlessAccessRequests
+                && _borderlessAccess is null or { IsCompletedSuccessfully: true, Result: null })
+            {
+                _borderlessAccessRequests++;
+                Volatile.Write(ref _borderlessAccess, Task.Run(RequestBorderlessAccessAsync));
+            }
+        }
+    }
+
+    [SupportedOSPlatform("windows10.0.20348.0")]
+    private static async Task<bool?> RequestBorderlessAccessAsync()
+    {
+        try
+        {
+            var status = await GraphicsCaptureAccess.RequestAccessAsync(GraphicsCaptureAccessKind.Borderless);
+            AppDiagnostics.Record("controls.preview.borderless", detail: status.ToString());
+            return status == AppCapabilityAccessStatus.Allowed;
+        }
+        catch (Exception ex)
+        {
+            // The task is kept, so it must not fault. null asks again at the next start.
+            AppDiagnostics.Record("controls.preview.borderless.failed", ex);
+            return null;
+        }
+    }
 
     private sealed record EncodedFrame(string DataUrl, bool LikelyBlack);
 
