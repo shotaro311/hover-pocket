@@ -6,6 +6,7 @@ import { labelForSize, setLanguage, t } from "../js/i18n.js";
 import { createGenerationTargetState } from "./generation-target-state.mjs";
 import { createWeatherSettings } from "./weather-settings.js";
 import { createAiUsageSettings } from "./ai-usage-settings.js";
+import { createCaptureSettings } from "./capture-settings.js";
 
 const languageEl = document.querySelector("[data-language]");
 const displayPlacementEl = document.querySelector("[data-display-placement]");
@@ -91,6 +92,12 @@ let generationState = null;
 const generationTarget = createGenerationTargetState();
 const weatherSettings = createWeatherSettings(document.querySelector("[data-weather-settings]"), request, render);
 const aiUsageSettings = createAiUsageSettings(document.querySelector("[data-ai-usage-settings]"), request, on);
+const captureSettings = createCaptureSettings(
+  document.querySelector("[data-capture-destination-settings]"),
+  document.querySelector("[data-capture-status]"),
+  request,
+  on,
+);
 
 on("state.changed", (state) => render(state));
 on("voice.stateChanged", (state) => render(state));
@@ -112,6 +119,7 @@ function render(state) {
   weatherSettings.render(state);
   assetSyncSettings.render(state);
   aiUsageSettings.render(state);
+  captureSettings.render(state);
   document.querySelectorAll("[data-i18n]").forEach((node) => {
     node.textContent = t(node.getAttribute("data-i18n"));
   });

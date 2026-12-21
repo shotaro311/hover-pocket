@@ -39,6 +39,10 @@ internal sealed record StartupOptions(
 
     public bool VerifyContrastHardware { get; init; }
 
+    public bool VerifyPcMonitor { get; init; }
+
+    public bool VerifyCaptureDestination { get; init; }
+
     public bool IsVerify =>
         AiUsageVerifyMode is not null
         || VerifyShell
@@ -49,6 +53,8 @@ internal sealed record StartupOptions(
         || VerifyClipboard
         || VerifyControls
         || VerifyContrastHardware
+        || VerifyPcMonitor
+        || VerifyCaptureDestination
         || VerifyCalc
         || VerifyTimer
         || VerifyCalendar
@@ -74,6 +80,8 @@ internal sealed record StartupOptions(
         var verifyClipboard = false;
         var verifyControls = false;
         var verifyContrastHardware = false;
+        var verifyPcMonitor = false;
+        var verifyCaptureDestination = false;
         var verifyCalc = false;
         var verifyTimer = false;
         var verifyCalendar = false;
@@ -113,6 +121,8 @@ internal sealed record StartupOptions(
                 verifyClipboard = string.Equals(verifyTarget, "clipboard", StringComparison.OrdinalIgnoreCase);
                 verifyControls = string.Equals(verifyTarget, "controls", StringComparison.OrdinalIgnoreCase);
                 verifyContrastHardware = string.Equals(verifyTarget, "contrast-hardware", StringComparison.OrdinalIgnoreCase);
+                verifyPcMonitor = string.Equals(verifyTarget, "pc-monitor", StringComparison.OrdinalIgnoreCase);
+                verifyCaptureDestination = string.Equals(verifyTarget, "capture-destination", StringComparison.OrdinalIgnoreCase);
                 verifyCalc = string.Equals(verifyTarget, "calc", StringComparison.OrdinalIgnoreCase);
                 verifyTimer = string.Equals(verifyTarget, "timer", StringComparison.OrdinalIgnoreCase);
                 verifyWeather = string.Equals(verifyTarget, "weather", StringComparison.OrdinalIgnoreCase);
@@ -237,7 +247,9 @@ internal sealed record StartupOptions(
             new ShellSettings(displayPlacement))
         {
             AiUsageVerifyMode = aiUsageVerifyMode,
-            VerifyContrastHardware = verifyContrastHardware
+            VerifyContrastHardware = verifyContrastHardware,
+            VerifyPcMonitor = verifyPcMonitor,
+            VerifyCaptureDestination = verifyCaptureDestination
         };
     }
 

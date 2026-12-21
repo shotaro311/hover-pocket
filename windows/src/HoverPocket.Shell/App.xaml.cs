@@ -101,6 +101,21 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (options.VerifyPcMonitor)
+        {
+            VerifyConsole.AttachParent();
+            Environment.ExitCode = new Providers.PcMonitor.PcMonitorVerifier().Run();
+            Shutdown();
+            return;
+        }
+
+        if (options.VerifyCaptureDestination)
+        {
+            VerifyConsole.AttachParent();
+            _ = RunCaptureDestinationVerificationAsync();
+            return;
+        }
+
         if (options.VerifyClipboard)
         {
             VerifyConsole.AttachParent();
@@ -408,6 +423,12 @@ public partial class App : System.Windows.Application
     private async Task RunWeatherVerificationAsync()
     {
         Environment.ExitCode = await Providers.Weather.WeatherVerifier.RunAsync(VerifyConsole.WriteLine);
+        Shutdown();
+    }
+
+    private async Task RunCaptureDestinationVerificationAsync()
+    {
+        Environment.ExitCode = await new Capture.CaptureDestinationVerifier().RunAsync();
         Shutdown();
     }
 

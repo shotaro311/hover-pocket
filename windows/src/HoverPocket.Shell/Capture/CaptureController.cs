@@ -17,7 +17,17 @@ using Brushes = System.Windows.Media.Brushes;
 
 namespace HoverPocket.Shell.Capture;
 
-internal sealed record CapturePreferences(string ScreenshotKey = "Ctrl+Alt+S", string RecordingKey = "Ctrl+Alt+R", bool SystemAudio = true, bool Microphone = true, string? FolderId = null, bool OpenEditorAfterScreenshot = true, int ScreenshotToastSeconds = 5);
+internal sealed record CapturePreferences(
+    string ScreenshotKey = "Ctrl+Alt+S",
+    string RecordingKey = "Ctrl+Alt+R",
+    bool SystemAudio = true,
+    bool Microphone = true,
+    string? FolderId = null,
+    bool OpenEditorAfterScreenshot = true,
+    int ScreenshotToastSeconds = 5,
+    string Destination = CaptureDestination.ModeLibrary,
+    string? ScreenshotFolder = null,
+    string? RecordingFolder = null);
 
 internal sealed partial class CaptureController : IDisposable
 {
@@ -52,16 +62,24 @@ internal sealed partial class CaptureController : IDisposable
     private DeviceCaptureController? _deviceCapture;
     private Task<CaptureSaveResult>? _finishRecording;
     private string? _recordingStage;
+    private CaptureTarget? _recordingTarget;
+    private CaptureSavedSummary? _lastSaved;
     private bool _busy, _disposed;
     private string _status = "撮影と収録の準備ができています。";
     public bool Recording => _recorder is not null || _deviceCapture?.Recording == true;
     public bool Busy => _busy || _deviceCapture?.Busy == true;
     public string Status => _status;
+    internal CaptureSavedSummary? LastSaved => _lastSaved;
+    internal int PendingCount => _files.CountPending();
+    internal TimeSpan RecordingDuration => _recorder?.Duration ?? TimeSpan.Zero;
+    internal string? GetAdditionalShortcut(string key) =>
+        _additionalShortcuts.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value) ? value : null;
     internal CapturePreferences? WindowPreferencesForVerify => _window?.Preferences;
     internal bool SettingsVisibleForVerify => _window?.IsVisible == true;
     internal nint RecordingOwnerForVerify { get; private set; }
     public event Action? StateChanged;
     public event Action<string>? RecordingError;
+    public event Action<string>? ScreenshotError;
     public CaptureController(AssetStore store, string settingsRoot, Func<Task> hideShell, Action restoreShell, Action openLibrary, bool allowOwnWindowsForVerify = false)
     {
         _store = store; _files = new(store); _hideShell = hideShell; _restoreShell = restoreShell; _openLibrary = openLibrary;
@@ -69,7 +87,7 @@ internal sealed partial class CaptureController : IDisposable
         _preferencesPath = Path.Combine(settingsRoot, "capture-settings.json");
         try { if (File.Exists(_preferencesPath)) _preferences = JsonSerializer.Deserialize<CapturePreferences>(File.ReadAllText(_preferencesPath)) ?? new(); }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { _status = "撮影設定を読めませんでした。既定値で開始します。"; }
-        if (_preferences.ScreenshotToastSeconds is < 0 or > 30) _preferences = _preferences with { ScreenshotToastSeconds = 5 };
+        _preferences = CaptureDestination.NormalizePreferences(_preferences);
         _hotkeys = new((string key) => { if (key == "recording") _ = ToggleRecordingAsync(); else if (key == "screenshot") _ = ScreenshotAsync(); else if (key == "regionRecording") _ = ToggleRegionRecordingAsync(); else ShortcutInvoked?.Invoke(key); }, true);
         try { _status = _hotkeys.Apply(_preferences.ScreenshotKey, _preferences.RecordingKey); }
         catch (ArgumentException ex) { _status = ex.Message; }
@@ -93,18 +111,39 @@ internal sealed partial class CaptureController : IDisposable
         catch (Exception ex) { Report("素材ライブラリを開けません: " + ex.Message); }
     }
     private void Report(string message) { _status = message; _window?.Update(_busy, Recording, _recorder?.Duration ?? TimeSpan.Zero, message); StateChanged?.Invoke(); }
+    private void WritePreferencesFile(CapturePreferences preferences)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_preferencesPath)!);
+        var temporary = _preferencesPath + ".tmp";
+        using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            JsonSerializer.Serialize(output, preferences);
+            output.Flush(true);
+        }
+        File.Move(temporary, _preferencesPath, true);
+    }
+    internal CapturePreferences SaveDestinationPreferences(Func<CapturePreferences, CapturePreferences> update)
+    {
+        var updated = CaptureDestination.NormalizePreferences(update(_preferences));
+        WritePreferencesFile(updated);
+        _preferences = updated;
+        _window?.UpdateDestinationNotice(_preferences);
+        StateChanged?.Invoke();
+        return _preferences;
+    }
     internal void SaveShortcutBindings(Dictionary<string, string> additional, CapturePreferences preferences) => SavePreferences(preferences, additional);
     public void SavePreferences(CapturePreferences preferences) => SavePreferences(preferences, _additionalShortcuts);
     private void SavePreferences(CapturePreferences preferences, Dictionary<string, string> additional)
     {
         if (preferences.ScreenshotToastSeconds is < 0 or > 30) throw new ArgumentOutOfRangeException(nameof(preferences), "通知時間は0〜30秒で指定してください。");
+        preferences = CaptureDestination.NormalizePreferences(preferences);
         var status = _hotkeys.ApplyBindings(new Dictionary<string, string>(additional) { ["screenshot"] = preferences.ScreenshotKey, ["recording"] = preferences.RecordingKey });
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_preferencesPath)!);
-            var temporary = _preferencesPath + ".tmp";
-            using (var output = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None)) { JsonSerializer.Serialize(output, preferences); output.Flush(true); }
-            File.Move(temporary, _preferencesPath, true); _preferences = preferences; _additionalShortcuts = new(additional); Report(status);
+            WritePreferencesFile(preferences);
+            _preferences = preferences; _additionalShortcuts = new(additional);
+            _window?.UpdateDestinationNotice(_preferences);
+            Report(status);
         }
         catch { ApplyShortcuts(_additionalShortcuts); throw; }
     }
@@ -127,8 +166,11 @@ internal sealed partial class CaptureController : IDisposable
         if (Busy || Recording || _disposed) return;
         var options = _window?.Preferences ?? _preferences;
         if (useCurrentFolder) options = options with { FolderId = folderId };
+        var target = useCurrentFolder
+            ? CaptureTarget.ForLibrary(folderId, CaptureDestination.KindScreenshot)
+            : CaptureTarget.FromPreferences(options, CaptureDestination.KindScreenshot);
         CloseToast();
-        string? savedAsset = null;
+        CaptureSavedSummary? saved = null;
         _window?.Hide(); _busy = true; Report("範囲を選択してください。");
         try
         {
@@ -139,39 +181,83 @@ internal sealed partial class CaptureController : IDisposable
                 {
                     var image = await selectForVerify();
                     if (image is null) { Report("撮影をキャンセルしました。"); return; }
-                    savedAsset = await SaveScreenshotAsync(image, new(image, false), options.FolderId);
+                    saved = await SaveScreenshotAsync(image, new(image, false), target);
                 }
                 else
                 {
                     await Task.Delay(160); var bounds = System.Windows.Forms.SystemInformation.VirtualScreen;
                     var bitmap = await Task.Run(() => ScreenshotSelectionWindow.CaptureDesktop(bounds));
-                    var selection = new ScreenshotSelectionWindow(bitmap, bounds, async (original, edited) => { savedAsset = await SaveScreenshotAsync(original, edited, options.FolderId); });
+                    var selection = new ScreenshotSelectionWindow(bitmap, bounds, async (original, edited) => { saved = await SaveScreenshotAsync(original, edited, target); });
                     selection.ShowDialog();
                     if (selection.Error is not null) throw new InvalidOperationException("選択画像を作成できませんでした。もう一度撮影してください。", selection.Error);
                     if (selection.Result is null) Report("撮影をキャンセルしました。");
                 }
             }
             finally { _restoreShell(); }
-            if (savedAsset is not null && options.ScreenshotToastSeconds > 0 && !_disposed)
-                await ShowScreenshotToastAsync(savedAsset, options.ScreenshotToastSeconds);
+            if (saved is not null && options.ScreenshotToastSeconds > 0 && !_disposed)
+            {
+                if (saved.Path is not null)
+                    await ShowScreenshotToastForFileAsync(saved.Path, options.ScreenshotToastSeconds);
+                else if (saved.AssetId is not null)
+                    await ShowScreenshotToastAsync(saved.AssetId, options.ScreenshotToastSeconds);
+            }
         }
         catch (Exception ex) { Report("撮影・保存に失敗しました: " + ex.Message); }
         finally { _busy = false; if (!_disposed) Report(_status); }
     }
-    private async Task<string?> SaveScreenshotAsync(BitmapSource image, EditedScreenshot result, string? folderId)
+    private async Task<CaptureSavedSummary?> SaveScreenshotAsync(BitmapSource image, EditedScreenshot result, CaptureTarget target)
     {
         var stage = _files.CreateStage(); var name = $"スクリーンショット {DateTime.Now:yyyy-MM-dd HH-mm-ss}"; var paths = new List<string>();
         var edited = Path.Combine(stage, name + ".png"); await CaptureFiles.WritePngAsync(edited, result.Image); paths.Add(edited);
         if (result.KeepOriginal) { var original = Path.Combine(stage, name + " 元画像.png"); await CaptureFiles.WritePngAsync(original, image); paths.Add(original); }
-        CaptureFiles.MarkComplete(stage, paths.ToArray(), folderId); var saved = await _files.ImportCompletedAsync(stage);
-        Report($"スクリーンショットをライブラリへ保存しました（{saved.Length}件）。");
-        return saved.FirstOrDefault();
+        CaptureFiles.MarkCompleteForTarget(stage, paths.ToArray(), target);
+        CaptureImportOutcome outcome;
+        try
+        {
+            outcome = await _files.CompleteStageAsync(stage);
+        }
+        catch (Exception ex) when (target.IsFolder && ex is IOException or UnauthorizedAccessException)
+        {
+            var message = "スクリーンショットを保存待ちに残しました。" + ex.Message;
+            Report(message);
+            ScreenshotError?.Invoke(_status);
+            return null;
+        }
+        var first = outcome.Items.FirstOrDefault();
+        CaptureSavedSummary? summary = null;
+        if (outcome.Destination == CaptureDestination.ModeFolder)
+        {
+            if (first is not null)
+            {
+                summary = new(CaptureDestination.KindScreenshot, first.Name, CaptureDestination.ModeFolder, first.FilePath, null, DateTimeOffset.Now);
+                _lastSaved = summary;
+            }
+            Report($"スクリーンショットを保存しました（{CaptureDestination.FormatStatusFolderLabel(outcome.TargetFolder!)}）。");
+        }
+        else
+        {
+            if (first is not null)
+            {
+                summary = new(CaptureDestination.KindScreenshot, first.Name, CaptureDestination.ModeLibrary, null, first.AssetId, DateTimeOffset.Now);
+                _lastSaved = summary;
+            }
+            Report($"スクリーンショットをライブラリへ保存しました（{outcome.Items.Length}件）。");
+        }
+        return summary;
     }
     private async Task ShowScreenshotToastAsync(string assetId, int seconds)
     {
         try
         {
             var path = await _store.CopyOutAsync(assetId);
+            await ShowScreenshotToastForFileAsync(path, seconds);
+        }
+        catch (Exception ex) { Report("保存は完了しました。画像付き通知を表示できませんでした: " + ex.Message); }
+    }
+    private async Task ShowScreenshotToastForFileAsync(string path, int seconds)
+    {
+        try
+        {
             var thumbnail = await Task.Run(() => ScreenshotToastWindow.LoadThumbnail(path));
             if (_disposed) return;
             var toast = new ScreenshotToastWindow(path, thumbnail, TimeSpan.FromSeconds(seconds));
@@ -190,6 +276,11 @@ internal sealed partial class CaptureController : IDisposable
         try
         {
             var options = useCurrentFolder ? _preferences with { FolderId = folderId } : _preferences;
+            var target = useCurrentFolder
+                ? CaptureTarget.ForLibrary(folderId, CaptureDestination.KindRecording)
+                : CaptureTarget.FromPreferences(options, CaptureDestination.KindRecording);
+            if (target.IsFolder)
+                await Task.Run(() => CaptureDestination.EnsureFolderReadyForRecording(target.TargetFolder!, target.IsDefaultFolder));
             GraphicsCaptureItem? item;
             // The system picker needs an active HWND. A one-pixel native owner gives
             // it focus without constructing or showing the settings window.
@@ -209,12 +300,12 @@ internal sealed partial class CaptureController : IDisposable
             }
             finally { owner.Close(); RecordingOwnerForVerify = 0; _restoreShell(); }
             if (item is null) { Report("画面収録をキャンセルしました。"); return; }
-            await BeginRecordingAsync(item, options, null, CancellationToken.None);
+            await BeginRecordingAsync(item, options, target, null, CancellationToken.None);
         }
         catch (Exception ex) { Report("収録を開始できません: " + ex.Message); RecordingError?.Invoke(_status); }
         finally { _busy = false; Report(_status); }
     }
-    private async Task<CaptureSaveResult> FinishRecordingAsync(ScreenRecorder recorder, string stage, string path, string? folder, string? name = null, CaptureWindowExclusion? exclusion = null)
+    private async Task<CaptureSaveResult> FinishRecordingAsync(ScreenRecorder recorder, string stage, string path, CaptureTarget target, string? name = null, CaptureWindowExclusion? exclusion = null)
     {
         await Task.Yield();
         try
@@ -222,7 +313,20 @@ internal sealed partial class CaptureController : IDisposable
             await recorder.Completion;
             recorder.Dispose();
             if (recorder.VideoFrames == 0) throw new IOException("収録できた映像がありません。");
-            CaptureFiles.MarkComplete(stage, [path], folder); var saved = await _files.ImportCompletedAsync(stage);
+            CaptureFiles.MarkCompleteForTarget(stage, [path], target);
+            var outcome = await _files.CompleteStageAsync(stage);
+            var first = outcome.Items.FirstOrDefault();
+            if (outcome.Destination == CaptureDestination.ModeFolder)
+            {
+                if (first is not null)
+                {
+                    _lastSaved = new(CaptureDestination.KindRecording, first.Name, CaptureDestination.ModeFolder, first.FilePath, null, DateTimeOffset.Now);
+                }
+                Report((recorder.StopReason is null ? "" : recorder.StopReason + " ") + $"画面収録を保存しました（{CaptureDestination.FormatStatusFolderLabel(outcome.TargetFolder!)}）。");
+                return new([], null);
+            }
+
+            var saved = outcome.Items.Select(item => item.AssetId).Where(id => id is not null).Cast<string>().Distinct().ToArray();
             if (name is not null && saved.Length > 0)
             {
                 try
@@ -231,15 +335,20 @@ internal sealed partial class CaptureController : IDisposable
                 }
                 catch (Exception)
                 {
+                    if (first is not null) _lastSaved = new(CaptureDestination.KindRecording, first.Name, CaptureDestination.ModeLibrary, null, first.AssetId, DateTimeOffset.Now);
                     Report("画面収録は保存済みです。名前を変更できませんでした。素材一覧で確認できます。");
                     return new(saved, null, "recording_rename_failed");
                 }
+            }
+            if (first is not null)
+            {
+                _lastSaved = new(CaptureDestination.KindRecording, name ?? first.Name, CaptureDestination.ModeLibrary, null, first.AssetId, DateTimeOffset.Now);
             }
             Report((recorder.StopReason is null ? "" : recorder.StopReason + " ") + $"画面収録をライブラリへ保存しました（{saved.Length}件）。");
             return new(saved, null);
         }
         catch (Exception ex) { Report("収録の完了・保存に失敗しました: " + ex.Message + " 保存待ちファイルを保持しています。"); RecordingError?.Invoke(_status); return new([], "recording_save_failed"); }
-        finally { exclusion?.Dispose(); if (ReferenceEquals(_voiceCaptureExclusion, exclusion)) _voiceCaptureExclusion = null; recorder.Dispose(); if (ReferenceEquals(_recorder, recorder)) _recorder = null; _clock.Stop(); _recordingStage = null; _busy = false; Report(_status); }
+        finally { exclusion?.Dispose(); if (ReferenceEquals(_voiceCaptureExclusion, exclusion)) _voiceCaptureExclusion = null; recorder.Dispose(); if (ReferenceEquals(_recorder, recorder)) _recorder = null; _clock.Stop(); _recordingStage = null; _recordingTarget = null; _busy = false; Report(_status); }
     }
     /// <summary>From a stop request until the recording is saved, for screen and camera recordings alike.</summary>
     internal bool StoppingRecording => (_stoppingRecording && Recording) || _deviceCapture?.Finishing == true;
@@ -251,7 +360,7 @@ internal sealed partial class CaptureController : IDisposable
         try
         {
             if (_deviceCapture is not null) await _deviceCapture.StopAsync(); if (_recorder is null) return;
-            _busy = true; _recorder.Stop(); Report("収録を終了し、ライブラリへ保存しています…"); if (_finishRecording is not null) await _finishRecording;
+            _busy = true; _recorder.Stop(); Report(_recordingTarget?.IsFolder == true ? "収録を終了し、保存しています…" : "収録を終了し、ライブラリへ保存しています…"); if (_finishRecording is not null) await _finishRecording;
         }
         finally { if (recording) { _stoppingRecording = false; StateChanged?.Invoke(); } }
     }
@@ -261,8 +370,8 @@ internal sealed partial class CaptureController : IDisposable
         _busy = true;
         try
         {
-            var result = await _files.RetryPendingAsync();
-            Report(result.Failed == 0 ? $"保存待ちの素材を取り込みました（{result.Saved}件）。"
+            var result = await _files.RetryPendingAsync(kind => CaptureTarget.FromPreferences(_preferences, kind));
+            Report(result.Failed == 0 ? $"保存待ちの項目を保存しました（{result.Saved}件）。"
                 : $"{result.Saved}件を保存しました。{result.Failed}件の保存待ちを保持しています。{result.Error}");
         }
         catch (Exception ex) { Report(ex.Message); }
@@ -275,7 +384,13 @@ internal sealed partial class CaptureController : IDisposable
     {
         var recorder = _recorder; if (recorder is null) return;
         _window?.Update(_busy, true, recorder.Duration, _status);
-        try { if (_recordingStage is not null && new DriveInfo(Path.GetPathRoot(_recordingStage)!).AvailableFreeSpace < 512L * 1024 * 1024) recorder.Stop("空き容量が少なくなったため収録を終了しました。"); }
+        try
+        {
+            if (_recordingStage is not null && new DriveInfo(Path.GetPathRoot(_recordingStage)!).AvailableFreeSpace < CaptureDestination.MinimumFreeBytes)
+                recorder.Stop("空き容量が少なくなったため収録を終了しました。");
+            else if (_recordingTarget is { IsFolder: true, TargetFolder: { } targetFolder } && !CaptureDestination.HasSufficientFreeSpace(targetFolder))
+                recorder.Stop("空き容量が少なくなったため収録を終了しました。");
+        }
         catch (IOException) { recorder.Stop("保存先への接続が失われました。"); }
     }
     public void Dispose() { if (_disposed) return; _disposed = true; CloseToast(); _clock.Stop(); _hotkeys.Dispose(); _recorder?.Stop(); _deviceCapture?.Dispose(); VoiceTargets.Dispose(); _voiceCaptureExclusion?.Dispose(); _window?.CloseForShutdown(); }
@@ -292,10 +407,41 @@ internal sealed class CaptureWindow : Window
     private readonly Slider _toastSeconds;
     private readonly Button _shot, _record, _saveKeys, _retry;
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 14, 0, 5) };
+    private readonly TextBlock _destinationNotice = new()
+    {
+        Text = "保存先はフォルダーです（設定の［撮影］で変えられます）。下のライブラリのフォルダーは、素材ライブラリへ保存するときに使います。",
+        Foreground = Brushes.DimGray,
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new(0, 12, 0, 0)
+    };
     private readonly StackPanel _settings;
     private bool _foldersLoaded;
     private string? _requestedFolder;
-    public CapturePreferences Preferences => new(_shotKey.Text.Trim(), _recordKey.Text.Trim(), _system.IsChecked == true, _microphone.IsChecked == true, _foldersLoaded ? (string.IsNullOrEmpty(_folder.SelectedValue as string) ? null : _folder.SelectedValue as string) : _requestedFolder, ScreenshotToastSeconds: (int)_toastSeconds.Value);
+    internal static CapturePreferences ApplyWindowFields(
+        CapturePreferences current,
+        string screenshotKey,
+        string recordingKey,
+        bool systemAudio,
+        bool microphone,
+        string? folderId,
+        int screenshotToastSeconds) =>
+        current with
+        {
+            ScreenshotKey = screenshotKey,
+            RecordingKey = recordingKey,
+            SystemAudio = systemAudio,
+            Microphone = microphone,
+            FolderId = folderId,
+            ScreenshotToastSeconds = screenshotToastSeconds
+        };
+    public CapturePreferences Preferences => ApplyWindowFields(
+        _controller.Preferences,
+        _shotKey.Text.Trim(),
+        _recordKey.Text.Trim(),
+        _system.IsChecked == true,
+        _microphone.IsChecked == true,
+        _foldersLoaded ? (string.IsNullOrEmpty(_folder.SelectedValue as string) ? null : _folder.SelectedValue as string) : _requestedFolder,
+        (int)_toastSeconds.Value);
     public CaptureWindow(CaptureController controller, CapturePreferences preferences, string status)
     {
         _controller = controller; _requestedFolder = preferences.FolderId; Title = "撮影・画面収録 — HoverPocket"; Width = 500; Height = 560; MinWidth = 430; MinHeight = 440; WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -310,6 +456,8 @@ internal sealed class CaptureWindow : Window
             catch (Exception ex) { Update(false, controller.Recording, TimeSpan.Zero, ex.Message); }
         });
         _settings = new StackPanel(); stack.Children.Add(_settings);
+        _settings.Children.Add(_destinationNotice);
+        UpdateDestinationNotice(preferences);
         _settings.Children.Add(new TextBlock { Text = "保存先フォルダ", Margin = new(0, 18, 0, 6) }); _settings.Children.Add(_folder);
         _settings.Children.Add(new TextBlock { Text = "撮影は選択枠のそばで編集できます。✓またはダブルクリックで保存、×でキャンセルします。", Foreground = Brushes.DimGray, TextWrapping = TextWrapping.Wrap, Margin = new(0, 12, 0, 0) });
         _settings.Children.Add(new TextBlock { Text = "スクショ通知の表示時間", Margin = new(0, 14, 0, 6) });
@@ -348,6 +496,8 @@ internal sealed class CaptureWindow : Window
         _folder.ItemsSource = new[] { new Category("", "すべての素材（分類なし）", null) }.Concat(folders.Select(item => item with { Name = Name(item) }).OrderBy(item => item.Name)).ToArray(); SelectFolder(_requestedFolder);
     }
     public void SelectFolder(string? selected) { _requestedFolder = selected; if (!_foldersLoaded) return; _folder.SelectedValue = selected ?? ""; if (_folder.SelectedIndex < 0) _folder.SelectedIndex = 0; }
+    public void UpdateDestinationNotice(CapturePreferences preferences) =>
+        _destinationNotice.Visibility = CaptureDestination.IsFolderMode(preferences.Destination) ? Visibility.Visible : Visibility.Collapsed;
     public void Update(bool busy, bool recording, TimeSpan duration, string status)
     { _settings.IsEnabled = !busy && !recording; _shot.IsEnabled = !busy && !recording; _record.IsEnabled = !busy; _retry.IsEnabled = !busy && !recording; _record.Content = recording ? "■ 停止して保存" : "画面収録を開始"; _status.Text = (recording ? $"● {duration:hh\\:mm\\:ss}  " : "") + status; }
     public void CloseForShutdown() => Close();

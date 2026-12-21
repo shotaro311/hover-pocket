@@ -66,7 +66,7 @@ export function createSettingsNavigation(request) {
     document.querySelector("[data-weather-details-label]").textContent = english ? "Weather settings" : "天気の設定";
     document.querySelector("[data-generation-setup-label]").textContent = english ? "Generation setup" : "生成環境の設定";
     document.querySelector("[data-capture-heading]").textContent = english ? "Screenshots & recording" : "スクリーンショットと収録";
-    document.querySelector("[data-capture-note]").textContent = english ? "Choose where to save captures and how long to show notifications." : "保存先や撮影後の通知を設定できます。";
+    document.querySelector("[data-capture-note]").textContent = english ? "Configure shortcuts, audio, and capture notifications in capture settings." : "ショートカット、音声、撮影後の通知は撮影の設定から変更できます。";
     document.querySelector("[data-capture-settings]").textContent = english ? "Open capture settings" : "撮影の設定を開く";
     paint();
   } };

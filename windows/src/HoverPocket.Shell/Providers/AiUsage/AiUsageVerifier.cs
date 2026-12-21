@@ -777,8 +777,12 @@ internal sealed class AiUsageVerifier
             ProviderVisibility = new(StringComparer.OrdinalIgnoreCase) { ["timer"] = false },
             AiUsageHiddenServices = ["muse", "unknown", "muse", "antigravity"]
         };
+        var oldIds = old.ProviderOrder.ToArray();
         var normalized = UserSettingsStore.Normalize(old, providers.ProviderIds);
-        Check(normalized.ProviderOrder[^1] == "ai-usage" && normalized.ProviderVisibility["ai-usage"], "settings: existing users get the new tool at the end, visible");
+        var aiUsageIndex = normalized.ProviderOrder.IndexOf("ai-usage");
+        Check(aiUsageIndex >= 0
+            && oldIds.All(id => normalized.ProviderOrder.IndexOf(id) is >= 0 and var index && index < aiUsageIndex)
+            && normalized.ProviderVisibility["ai-usage"], "settings: existing users get the new tool at the end, visible");
         Check(normalized.AiUsageHiddenServices.SequenceEqual(["muse", "antigravity"]), "settings: hidden services keep only known ids");
         Check(normalized.AiUsageView == "list" && normalized.AiUsageSort is null
             && normalized.AiUsageServiceOrder.SequenceEqual(AiUsageServiceIds.All)

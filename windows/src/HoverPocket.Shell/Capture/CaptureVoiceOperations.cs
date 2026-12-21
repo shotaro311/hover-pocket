@@ -28,8 +28,8 @@ internal sealed partial class CaptureController
             using var exclusion = target.Monitor ? new CaptureWindowExclusion() : null;
             var image = await CaptureSnapshot.ReadAsync(VoiceTargets.CaptureItem(targetId), token);
             token.ThrowIfCancellationRequested();
-            var id = await SaveScreenshotAsync(image, new(image, false), folderId)
-                ?? throw new IOException("screenshot_save_failed");
+            var saved = await SaveScreenshotAsync(image, new(image, false), CaptureTarget.ForLibrary(folderId, CaptureDestination.KindScreenshot));
+            var id = saved?.AssetId ?? throw new IOException("screenshot_save_failed");
             if (name is not null) await _store.UpdateAsync([id], "rename", name);
             if (_preferences.ScreenshotToastSeconds > 0) await ShowScreenshotToastAsync(id, _preferences.ScreenshotToastSeconds);
             return id;
@@ -48,16 +48,23 @@ internal sealed partial class CaptureController
         {
             var target = VoiceTargets.Get(targetId);
             _voiceCaptureExclusion = target.Monitor ? new CaptureWindowExclusion() : null;
-            await BeginRecordingAsync(VoiceTargets.CaptureItem(targetId), _preferences with { FolderId = folderId, SystemAudio = systemAudio, Microphone = microphone }, name, token);
+            await BeginRecordingAsync(
+                VoiceTargets.CaptureItem(targetId),
+                _preferences with { FolderId = folderId, SystemAudio = systemAudio, Microphone = microphone },
+                CaptureTarget.ForLibrary(folderId, CaptureDestination.KindRecording),
+                name,
+                token);
             return _recordingId!;
         }
         catch { _voiceCaptureExclusion?.Dispose(); _voiceCaptureExclusion = null; Report("画面収録を開始できませんでした。"); throw; }
         finally { _busy = false; Report(_status); }
     }
 
-    private async Task BeginRecordingAsync(GraphicsCaptureItem item, CapturePreferences options, string? name, CancellationToken token, System.Windows.Int32Rect? crop = null)
+    private async Task BeginRecordingAsync(GraphicsCaptureItem item, CapturePreferences options, CaptureTarget target, string? name, CancellationToken token, System.Windows.Int32Rect? crop = null)
     {
         token.ThrowIfCancellationRequested();
+        if (target.IsFolder)
+            await Task.Run(() => CaptureDestination.EnsureFolderReadyForRecording(target.TargetFolder!, target.IsDefaultFolder), token);
         var stage = _files.CreateStage();
         try
         {
@@ -73,8 +80,9 @@ internal sealed partial class CaptureController
             _recorder = recorder;
             _recordingId = Guid.NewGuid().ToString("N");
             _recordingStage = stage;
+            _recordingTarget = target;
             _clock.Start();
-            _finishRecording = FinishRecordingAsync(recorder, stage, path, options.FolderId, name, _voiceCaptureExclusion);
+            _finishRecording = FinishRecordingAsync(recorder, stage, path, target, name, _voiceCaptureExclusion);
             Report("● 収録中。音声で「収録を止めて保存」、またはショートカットで停止できます。");
         }
         catch { await AssetRecycle.MoveAsync(stage); throw; }

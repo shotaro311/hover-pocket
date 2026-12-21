@@ -391,10 +391,13 @@
 .sticky-empty {
   display: grid;
   height: 100%;
+  padding: 0 12px;
   place-items: center;
   color: rgba(255, 255, 255, 0.48);
   font-size: calc(12px * var(--hp-text-scale));
   font-weight: 800;
+  text-align: center;
+  user-select: none;
 }
 
 .sticky-trash {

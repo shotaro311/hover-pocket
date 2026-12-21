@@ -2,7 +2,7 @@
 
 WPF の常駐シェルと WebView2 のパネルで構成する Windows 版です。画面上端の access surface、非アクティブ表示のパネル、タスクトレイ、設定画面を提供します。
 
-Windows 版の provider は Controls、Calendar、Clipboard、Sticky Notes、Assets（素材）、Timer、Calculator です。Mirror と Microphone は Windows 版の対象外で、macOS 版の実装には影響しません。
+Windows 版の provider は Controls、Calendar、Clipboard、Sticky Notes、Assets（素材）、Timer、Calculator、AI Usage、PC Monitor、Capture（撮影）です。Mirror と Microphone は Windows 版の対象外で、macOS 版の実装には影響しません。
 
 素材はEagle・アカウント・APIキーを必要としないローカルライブラリです。ファイル／フォルダの選択、上端へのドロップ、コピーした画像・ファイルの貼り付けで独立した原本を保存します。フォルダ・タグ・お気に入り、検索条件の保存、アプリ内のゴミ箱と復元、完全バックアップを扱います。素材の通常ウィンドウはトレイの「素材ライブラリを開く」から開き、ポケット内の素材機能を非表示にしていても使えます。
 
@@ -32,7 +32,11 @@ PDF描画は同梱実行ファイルの読み取り専用子プロセスで行�
 
 保存先は`%LOCALAPPDATA%\HoverPocket\AssetLibrary`です。DBとUUID名の原本を正本とし、サムネイルは再生成できます。ドラッグ・クリップボード・OSで開く操作では、管理原本から独立した作業コピーを渡します。「外部コピーを整理…」で使用済みコピーをWindowsのゴミ箱へ移せます。復元前に版・ハッシュ・分類参照を検証し、既存ライブラリを置き換える場合は現在のDBと原本を日時付きフォルダへ退避します。DBのみのスナップショットは完全バックアップとは別です。[共通契約](../shared/asset-library/README.md)と[実装・検証記録](../progress/2026-10/2026-10-03_hover-pocket-asset-library.md)を参照してください。
 
-Calendarには今日と7日先までの天気を表示します。設定で世界の都市を検索するか、47都道府県から選択し、温度を自動・摂氏・華氏へ切り替えられます。Windowsの位置情報許可は「現在地を使用」を押したときだけ要求します。予報は地点・座標・温度単位ごとに保存し、通信できない場合は保存済み予報であることを明示します。位置情報を使用できない場合も都市・都道府県を選択できます。天気情報は[Open-Meteo](https://open-meteo.com/)から取得します。
+Calendarには今日から最大8日分の天気を表示します（気象庁の地点は発表されている日数）。設定で世界の都市を検索するか、47都道府県から選択し、温度を自動・摂氏・華氏へ切り替えられます。Windowsの位置情報許可は「現在地を使用」を押したときだけ要求します。予報は地点・座標・温度単位ごとに保存し、通信できない場合は保存済み予報であることを明示します。位置情報を使用できない場合も都市・都道府県を選択できます。日本の地点は気象庁ホームページの府県天気予報・週間天気予報とアメダスの観測を使い、「出典：気象庁ホームページ（加工して作成）」と表示します。予報区は地点にいちばん近い、気温を予報するアメダス地点から決め、都道府県が分かるときはその都道府県の中から選びます。当日の最高・最低気温が予報にないときは、アメダスのその日の観測値を「観測」と分かる形で出します。海外の地点と、気象庁から取得できないときは[Open-Meteo](https://open-meteo.com/)から取得し、気象庁から取得できない旨を表示します。[天気の仕様](../docs/requirement/windows-tool-updates-20261221.md)を参照してください。
+
+パネルの「PC Monitor」は、CPU使用率・メモリ・CPUの電力と、NVIDIA GPUごとの使用率・電力・VRAMを1秒ごとに表示し、CPUとGPUの電力の合計を出します。合計は壁のコンセントで測るPC全体の電力ではなく、マザーボード・メモリ・ストレージ・ファン・電源の損失を含みません。CPUの電力はWindowsのパフォーマンスカウンター「Energy Meter」、GPUはNVIDIAドライバーの`nvml.dll`から管理者権限なしで読み、取れない値は0と表示せずに行ごと出しません。測るのはツールを表示してパネルが開いている間だけです。
+
+パネルの「Capture」から、スクリーンショット、範囲の録画、画面・ウィンドウの録画を始められます。素材ライブラリを非表示にしていても使えます。保存先は設定の［撮影］で「素材ライブラリ」（既定）か「フォルダー」を選び、フォルダーではスクリーンショット（既定はピクチャ\Screenshots）と動画（既定はビデオ\Captures）の保存先を別々に指定できます。この保存先はショートカット・トレイ・Captureからの撮影に使い、素材ライブラリの画面・カメラ・AIによる撮影は素材ライブラリへ保存します。選んだフォルダーが見つからない、または書き込めないときは、録画は始めずに理由を出し、スクリーンショットは保存待ちに残して通知します（Captureの［再試行］で保存先へ移せます）。付箋ボードは、付箋以外の空いている場所をダブルクリックすると新しい付箋を作ります。
 
 パネルと文字サイズは小・中・大・特大の4段階です。パネル右下のつまみでも連続的にサイズを変更できます。本文とヘッダーの基準は520×372〜900×650 DIPsで、会話・Voice欄の高さを加え、画面内へ収めます。カレンダーなどの配置も実際の表示領域に合わせて更新します。[サイズ変更の仕様](../docs/requirement/conversation-ux-20261006.md)を参照してください。
 
@@ -112,13 +116,15 @@ dotnet run --project .\windows\tests\Weather.Core\Weather.Core.csproj --configur
 dotnet run --project .\windows\src\HoverPocket.Shell\HoverPocket.Shell.csproj -- --verify pocket-surface
 dotnet run --project .\windows\src\HoverPocket.Shell\HoverPocket.Shell.csproj -- --verify capabilities
 dotnet run --project .\windows\src\HoverPocket.Shell\HoverPocket.Shell.csproj -- --verify broker
+dotnet run --project .\windows\src\HoverPocket.Shell\HoverPocket.Shell.csproj -- --verify pc-monitor
+dotnet run --project .\windows\src\HoverPocket.Shell\HoverPocket.Shell.csproj -- --verify capture-destination
 ```
 
 `--verify shell` は access surface と panel の `WS_EX_NOACTIVATE`、`WS_EX_TOOLWINDOW`、`WS_EX_TOPMOST`、2 回目起動、120ms pollingだけによるopen、hidden / 位置ずれ / style欠落の自己修復、window再生成、3段階recovery、ポインター移動、open/close 25回、描画フレーム数と最大フレーム間隔を検査します。
 
 `--verify display` は現在のモニター構成を列挙し、`Main` / `Sub` / `All` の対象 display 数、`Sub` のサブなし fallback、access surface / panel / collapsed rect の画面内収まり、DIPs と物理ピクセルの round-trip を検査して exit code で返します。WinExe のため標準出力が空になる場合があります。
 
-`--verify weather` と `Weather.Core` は同じ実装を使い、47都道府県、温度単位、8日間の予報、世界の都市検索、キャッシュの分離・破損・通信失敗、取消、不正データ拒否、特大サイズを検証します。テストは通信をfixtureへ置き換え、実際の位置情報許可を要求しません。`--verify settings` は地点・単位・特大サイズの保存後読み戻し、設定画面以外からの天気設定変更拒否、不正単位の拒否、既定値への復元も確認します。
+`--verify weather` と `Weather.Core` は同じ実装を使い、47都道府県、温度単位、8日間の予報、世界の都市検索、キャッシュの分離・破損・通信失敗、取消、不正データ拒否、特大サイズを検証します。気象庁については、2026-12-20〜21に保存した福岡・東京の予報とアメダスの実データを手本の計算と照らし、天気コード118種、47都道府県の代表地点と県境に近い55の市の予報区、朝5時・11時の発表での最低気温の扱い、気象庁から取れないときのOpen-Meteoへの切り替え、対応表の保存を検証します。テストは通信をfixtureへ置き換え、実際の位置情報許可を要求しません。`--verify settings` は地点・単位・特大サイズの保存後読み戻し、設定画面以外からの天気設定変更拒否、不正単位の拒否、既定値への復元も確認します。
 
 `--verify controls` は音量・ミュート・輝度・メディア操作・再生元ウィンドウ解決の決定的テストと、実機の読み取り専用 probe を実行します。外部ディスプレイの輝度は DDC/CI 非対応や応答遅延を許容し、パネル全体を停止させずに非対応表示へフォールバックします。
 

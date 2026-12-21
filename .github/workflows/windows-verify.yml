@@ -236,6 +236,12 @@ jobs:
           node --check .\windows\ui\settings\settings.js
           node --check .\windows\ui\settings\weather-settings.js
           node --check .\windows\ui\providers\calendar\weather.js
+          node --check .\windows\ui\providers\sticky\sticky.js
+          node --check .\windows\ui\providers\sticky\sticky.verify.js
+          node --check .\windows\ui\providers\pc-monitor\pc-monitor.js
+          node --check .\windows\ui\providers\capture\capture.js
+          node --check .\windows\ui\settings\capture-settings.js
+          node --check .\windows\ui\settings\settings-navigation.js
           node .\windows\script\verify_settings_generation_target.mjs
           python .\script\verify_voice_foundation.py
 
@@ -251,6 +257,12 @@ jobs:
 
       - name: Verify timer
         run: dotnet run --project .\windows\src\HoverPocket.Shell\HoverPocket.Shell.csproj --configuration Release --no-build -- --verify timer
+
+      - name: Verify PC Monitor
+        run: dotnet run --project .\windows\src\HoverPocket.Shell\HoverPocket.Shell.csproj --configuration Release --no-build -- --verify pc-monitor
+
+      - name: Verify capture destination
+        run: dotnet run --project .\windows\src\HoverPocket.Shell\HoverPocket.Shell.csproj --configuration Release --no-build -- --verify capture-destination
 
       - name: Verify UI model
         run: dotnet run --project .\windows\src\HoverPocket.Shell\HoverPocket.Shell.csproj --configuration Release --no-build -- --verify ui-model

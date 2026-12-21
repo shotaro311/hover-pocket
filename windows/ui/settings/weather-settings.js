@@ -71,7 +71,7 @@ export function createWeatherSettings(root, request, onState) {
     find("query").setAttribute("aria-label", find("query").placeholder);
     find("search").textContent = text("検索", "Search");
     find("current").textContent = text("現在地を使用", "Use current location");
-    find("privacy").textContent = text("現在地はボタンを押した時だけ取得します。選択地点の座標をOpen-Meteoへ送信して予報を取得します。", "Location is requested only when you press the button. The selected coordinates are sent to Open-Meteo for forecasts.");
+    find("privacy").textContent = text("日本の地点は気象庁の予報とアメダスの観測を表示します。海外の地点と、気象庁から取得できないときは、選択地点の座標をOpen-Meteoへ送信して予報を取得します。現在地はボタンを押した時だけ取得します。", "Locations in Japan show Japan Meteorological Agency forecasts and AMeDAS observations. For locations outside Japan, or when JMA is unavailable, the selected coordinates are sent to Open-Meteo for forecasts. Location is requested only when you press the button.");
     find("region-label").textContent = text("都道府県から選択", "Japanese prefecture");
     fillOptions(find("regions"), [{ id: "", title: text("選択してください", "Choose a prefecture") }, ...(state.weatherRegions ?? []).map(item => ({ id: item.id, title: text(item.japaneseName, item.englishName) }))], location?.legacyRegionID ?? "");
     find("unit-label").textContent = text("温度単位", "Temperature unit");

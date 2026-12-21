@@ -55,7 +55,9 @@ internal sealed partial class PanelBridgeController : IDisposable
             dispatcher.BeginInvoke(OnCaptureStateChanged);
             return;
         }
-        if (_disposed || CaptureState() == _publishedCapture) return;
+        if (_disposed) return;
+        _ = PostEventAsync("capture.changed", BuildCaptureToolState());
+        if (CaptureState() == _publishedCapture) return;
         _publishedCapture = CaptureState();
         _captureRevision++;
         _ = PostStateEventAsync("state.changed");
@@ -93,7 +95,8 @@ internal sealed partial class PanelBridgeController : IDisposable
     private readonly CalculatorBridgeHandlers _calculatorBridgeHandlers = new();
     private readonly CalendarBridgeController _calendarBridgeController;
     private readonly WeatherStore _weatherStore;
-    private readonly WeatherService _weatherService = new();
+    private readonly WeatherService _weatherService;
+    private WeatherForecast? _lastWeatherForecast;
     private readonly ClipboardBridgeController _clipboardBridgeController;
     private readonly ControlsBridgeController _controlsBridgeController = new();
     private readonly StickyBridgeController _stickyBridgeController;
@@ -174,7 +177,9 @@ internal sealed partial class PanelBridgeController : IDisposable
             if (string.Equals(Path.GetFullPath(settingsStore.RootDirectory), Path.GetFullPath(productionSettingsRoot), StringComparison.OrdinalIgnoreCase))
                 _pairing = new Sync.DevicePairingService(AssetLibrary);
         }
-        _weatherStore = new WeatherStore(Path.Combine(settingsStore.RootDirectory, "weather"));
+        var weatherRoot = Path.Combine(settingsStore.RootDirectory, "weather");
+        _weatherService = new WeatherService(jmaConstsDirectory: Path.Combine(weatherRoot, "jma"));
+        _weatherStore = new WeatherStore(weatherRoot, _weatherService);
         _startupRegistration = startupRegistration ?? new RunKeyStartupRegistrationService();
         _updaterService = updaterService ?? new UpdaterService();
         _openAIRealtimeCredentialStore = openAIRealtimeCredentialStore
@@ -459,6 +464,8 @@ internal sealed partial class PanelBridgeController : IDisposable
             (_, _) => Task.FromResult<object?>(BuildState(surface, includeOpenCategory: surface == BridgeSurface.Settings)));
         RegisterUx(Register, surface);
         RegisterAiUsage(Register, surface, approvalOwner);
+        RegisterPcMonitor(Register, surface);
+        RegisterCaptureTool(Register, surface, approvalOwner);
         Register("app.ready", (_, _) => Task.FromResult<object?>(MarkSurfaceReady(dispatcher, surface)));
         Register("diagnostics.echo", (parameters, _) => Task.FromResult<object?>(DeserializeObject(parameters)));
         Register("settings.setPanelSize", SetPanelSizeAsync);
@@ -593,12 +600,20 @@ internal sealed partial class PanelBridgeController : IDisposable
             _pocketAppGenerationController?.AttachSettings(dispatcher, approvalOwner);
         }
         dispatcher.Register("weather.getForecast", async (parameters, token) =>
-            await _weatherStore.LoadAsync(CurrentSettings.WeatherLocation, CurrentSettings.WeatherTemperatureUnit,
-                parameters is { } value && value.TryGetProperty("force", out var force) && force.ValueKind == JsonValueKind.True, token));
-        dispatcher.Register("weather.openAttribution", (_, token) =>
+        {
+            var state = await _weatherStore.LoadAsync(CurrentSettings.WeatherLocation, CurrentSettings.WeatherTemperatureUnit,
+                parameters is { } value && value.TryGetProperty("force", out var force) && force.ValueKind == JsonValueKind.True, token);
+            _lastWeatherForecast = state.Forecast;
+            return state;
+        });
+        dispatcher.Register("weather.openAttribution", (parameters, token) =>
         {
             token.ThrowIfCancellationRequested();
-            Process.Start(new ProcessStartInfo("https://open-meteo.com/") { UseShellExecute = true });
+            var target = parameters is { } value && value.TryGetProperty("target", out var item) && item.ValueKind == JsonValueKind.String
+                ? item.GetString()
+                : "forecast";
+            var url = WeatherService.ResolveAttributionUrl(_lastWeatherForecast, target);
+            Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             return Task.FromResult<object?>(new { opened = true });
         });
         if (surface == BridgeSurface.Settings)
@@ -660,6 +675,7 @@ internal sealed partial class PanelBridgeController : IDisposable
         _voiceCoordinator.Dispose();
         _voiceLogin.Dispose();
         _aiUsage?.Dispose();
+        _pcMonitorSampler.Dispose();
         _aiNativeExecutionLease?.Invalidate();
         _pocketAppHostController?.Dispose();
         _pocketAppGenerationController?.Dispose();
@@ -1094,6 +1110,7 @@ internal sealed partial class PanelBridgeController : IDisposable
         if (location is not { IsValid: true }) throw new InvalidOperationException("Invalid weather location.");
         var updated = CurrentSettings.Clone();
         updated.WeatherLocation = location;
+        _lastWeatherForecast = null;
         SaveSettings(updated);
         return await PublishStateAsync(cancellationToken);
     }
@@ -1117,6 +1134,7 @@ internal sealed partial class PanelBridgeController : IDisposable
         cancellationToken.ThrowIfCancellationRequested();
         var updated = CurrentSettings.Clone();
         updated.WeatherLocation = location;
+        _lastWeatherForecast = null;
         SaveSettings(updated);
         return await PublishStateAsync(cancellationToken);
     }

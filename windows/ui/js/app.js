@@ -2,6 +2,8 @@ import { on, request } from "./bridge.js";
 import { chatIcon, createInlineChat } from "./inline-chat.js";
 import { renderAssetsProvider } from "../providers/assets/assets.js";
 import { renderAiUsageProvider } from "../providers/ai-usage/ai-usage.js";
+import { renderPcMonitorProvider } from "../providers/pc-monitor/pc-monitor.js";
+import { renderCaptureProvider } from "../providers/capture/capture.js";
 import { labelForSize, setLanguage, t } from "./i18n.js";
 import { renderCalculatorProvider, runCalculatorUiVerify } from "../providers/calculator/calculator.js";
 import { renderCalendarProvider } from "../providers/calendar/calendar.js";
@@ -14,6 +16,8 @@ import { renderPocketSurfaceProvider, runPocketSurfaceUiVerify } from "../provid
 const providerRenderers = {
   assets: renderAssetsProvider,
   "ai-usage": renderAiUsageProvider,
+  "pc-monitor": renderPcMonitorProvider,
+  capture: renderCaptureProvider,
   controls: renderControlsProvider,
   calculator: renderCalculatorProvider,
   calendar: renderCalendarProvider,
@@ -160,7 +164,7 @@ function renderRecordingStop(state) {
   text.textContent = label;
   recordStopEl.replaceChildren(text);
   recordStopEl.setAttribute("aria-label", label);
-  recordStopEl.title = english ? "Stop the recording and save it to the library" : "録画を止めてライブラリへ保存";
+  recordStopEl.title = english ? "Stop the recording and save it" : "録画を止めて保存";
   recordStopEl.onclick = () => {
     recordStopEl.disabled = true;
     void request("capture.stopRecording")
@@ -1460,6 +1464,8 @@ function iconSvg(name) {
     timer: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M10 2h4M12 14l3-3"/><circle cx="12" cy="13" r="8"/></svg>',
     assets: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="2"/><path d="m3 18 6-6 4 4 4-5 4 7"/></svg>',
     gauge: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/><path d="M7 17h.01M17 17h.01M12 9v.01"/></svg>',
+    activity: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M22 12h-4l-3 7-6-14-3 7H2"/></svg>',
+    camera: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M4 7h4l2-3h4l2 3h4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>',
     target: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 2v3M22 12h-3M12 22v-3M2 12h3"/></svg>',
     note: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M6 3h9l3 3v15H6z"/><path d="M14 3v4h4M9 11h6M9 15h4"/></svg>',
     refresh: '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v6h-6"/></svg>',
@@ -1611,6 +1617,61 @@ window.__hoverPocketVerify = {
       );
       const { verifyCalendarInteractions } = await import("../providers/calendar/calendar.verify.js");
       calendarEditorStableOk = Boolean(await calendarRoot?.__verifyEditorStability?.()) && await verifyCalendarInteractions();
+    }
+    const stickyProvider = state.providers.find((provider) => provider.id === "sticky");
+    let stickyDoubleClickOk = false;
+    if (stickyProvider) {
+      window.__hoverPocketVerifyStep = "select-sticky";
+      await render(await request("provider.select", { id: stickyProvider.id }));
+      await waitForElement(".sticky-root .sticky-board", 1500);
+      window.__hoverPocketVerifyStep = "verify-sticky-double-click";
+      const { verifyStickyDoubleClick } = await import("../providers/sticky/sticky.verify.js");
+      stickyDoubleClickOk = Boolean(await verifyStickyDoubleClick());
+    }
+    const pcMonitorProvider = state.providers.find((provider) => provider.id === "pc-monitor");
+    let pcMonitorRenderedOk = false;
+    let pcMonitorLayoutOk = false;
+    if (pcMonitorProvider) {
+      window.__hoverPocketVerifyStep = "select-pc-monitor";
+      await render(await request("provider.select", { id: pcMonitorProvider.id }));
+      window.__hoverPocketVerifyStep = "render-pc-monitor";
+      const memoryRow = await waitForElement(".hp-pcmon .hp-pcmon-grid:not([hidden]) [data-pcmon-memory]:not([hidden])", 3000);
+      pcMonitorRenderedOk = Boolean(memoryRow && memoryRow.textContent?.includes("GiB"));
+      const pcMonitorGrid = memoryRow?.closest(".hp-pcmon-grid");
+      if (pcMonitorRenderedOk && pcMonitorGrid) {
+        const cards = [...pcMonitorGrid.querySelectorAll(":scope > .hp-pcmon-card:not(.hp-pcmon-card-total)")]
+          .filter((card) => !card.hidden && card.getClientRects().length > 0);
+        const trackList = getComputedStyle(pcMonitorGrid).gridTemplateColumns.trim();
+        const gridColumns = trackList && trackList !== "none" ? trackList.split(/\s+/).length : 0;
+        const columnsOk = cards.length > 0 && gridColumns > 0 && gridColumns <= cards.length;
+        const labelsAndValuesOk = cards.every((card) => {
+          const cardRect = card.getBoundingClientRect();
+          const cardStyle = getComputedStyle(card);
+          const innerLeft = cardRect.left + parseFloat(cardStyle.borderLeftWidth) + parseFloat(cardStyle.paddingLeft);
+          const innerRight = cardRect.right - parseFloat(cardStyle.borderRightWidth) - parseFloat(cardStyle.paddingRight);
+          const items = [...card.querySelectorAll(".hp-pcmon-label, .hp-pcmon-value")]
+            .filter((item) => !item.closest("[hidden]") && item.getClientRects().length > 0);
+          return items.length > 0 && items.every((item) => {
+            const rect = item.getBoundingClientRect();
+            return rect.left >= innerLeft - 1 && rect.right <= innerRight + 1;
+          });
+        });
+        pcMonitorLayoutOk = columnsOk && labelsAndValuesOk;
+      }
+    }
+    const captureProvider = state.providers.find((provider) => provider.id === "capture");
+    let captureToolRenderedOk = false;
+    if (captureProvider) {
+      window.__hoverPocketVerifyStep = "select-capture";
+      await render(await request("provider.select", { id: captureProvider.id }));
+      window.__hoverPocketVerifyStep = "render-capture";
+      const captureRoot = await waitForElement(".hp-capture", 3000);
+      const captureButtons = [...(captureRoot?.querySelectorAll("[data-capture-action]") ?? [])];
+      captureToolRenderedOk = Boolean(
+        captureRoot
+        && captureButtons.length === 3
+        && captureButtons.every((button) => button.getClientRects().length > 0),
+      );
     }
     const timerProvider = state.providers.find((provider) => provider.id === "timer");
     let timerLayoutOk = false;
@@ -1874,6 +1935,10 @@ window.__hoverPocketVerify = {
       textInputActivationOk,
       calendarMacLayoutOk,
       calendarEditorStableOk,
+      stickyDoubleClickOk,
+      pcMonitorRenderedOk,
+      pcMonitorLayoutOk,
+      captureToolRenderedOk,
       timerLayoutOk,
       timerInteractionStableOk,
       timerStopwatchOk,
