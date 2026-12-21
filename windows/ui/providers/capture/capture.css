@@ -1,0 +1,311 @@
+.hp-capture {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  gap: 8px;
+  font-size: calc(12px * var(--hp-text-scale));
+}
+
+.hp-capture-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.hp-capture-body::-webkit-scrollbar {
+  display: none;
+}
+
+.hp-capture-recording[hidden],
+.hp-capture-card[hidden],
+.hp-capture-folder-list[hidden],
+.hp-capture-pending[hidden],
+.hp-capture-kbd[hidden],
+.hp-capture-link-btn[hidden] {
+  display: none;
+}
+
+.hp-capture-recording {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid rgba(255, 124, 124, 0.36);
+  border-radius: 8px;
+  background: rgba(255, 124, 124, 0.11);
+}
+
+.hp-capture-recording-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hp-capture-rec-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 999px;
+  background: #ff6b6b;
+}
+
+.hp-capture-recording.is-stopping .hp-capture-rec-dot {
+  background: var(--hp-muted);
+}
+
+.hp-capture-rec-label {
+  color: #ffc2c2;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hp-capture-rec-elapsed {
+  color: var(--hp-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+  white-space: nowrap;
+}
+
+.hp-capture-stop-btn {
+  flex: none;
+  padding: 5px 11px;
+  border: 1px solid rgba(255, 124, 124, 0.48);
+  border-radius: 7px;
+  background: rgba(255, 124, 124, 0.18);
+  color: #ffd5d5;
+  font-size: calc(11px * var(--hp-text-scale));
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hp-capture-stop-btn:hover:not(:disabled) {
+  background: rgba(255, 124, 124, 0.28);
+}
+
+.hp-capture-stop-btn:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.hp-capture-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hp-capture-action-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hp-line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.032);
+  color: var(--hp-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.hp-capture-action-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.068);
+  border-color: var(--hp-line-strong);
+}
+
+.hp-capture-action-btn:disabled {
+  cursor: default;
+  opacity: 0.48;
+}
+
+.hp-capture-action-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--hp-accent);
+}
+
+.hp-capture-action-icon svg {
+  width: 17px;
+  height: 17px;
+  stroke: currentColor;
+}
+
+.hp-capture-action-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: calc(13px * var(--hp-text-scale));
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-capture-kbd {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--hp-line-strong);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--hp-muted);
+  font-family: inherit;
+  font-size: calc(10px * var(--hp-text-scale));
+  white-space: nowrap;
+}
+
+.hp-capture-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--hp-line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.022);
+}
+
+.hp-capture-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hp-capture-dest-title,
+.hp-capture-card-kicker {
+  color: var(--hp-muted);
+  font-size: calc(11px * var(--hp-text-scale));
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-capture-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.hp-capture-link-btn,
+.hp-capture-mini-btn {
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--hp-line);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--hp-text);
+  font-size: calc(11px * var(--hp-text-scale));
+  cursor: pointer;
+}
+
+.hp-capture-link-btn:hover:not(:disabled),
+.hp-capture-mini-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--hp-line-strong);
+}
+
+.hp-capture-link-btn:disabled,
+.hp-capture-mini-btn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.hp-capture-folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.hp-capture-folder-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hp-capture-folder-label {
+  color: var(--hp-dim);
+  font-size: calc(11px * var(--hp-text-scale));
+  white-space: nowrap;
+}
+
+.hp-capture-folder-path {
+  color: var(--hp-text);
+  font-size: calc(11px * var(--hp-text-scale));
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-capture-last-name {
+  color: var(--hp-text);
+  font-size: calc(12px * var(--hp-text-scale));
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-capture-pending {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 1px solid rgba(245, 195, 91, 0.34);
+  border-radius: 8px;
+  background: rgba(245, 195, 91, 0.09);
+}
+
+.hp-capture-pending-text {
+  color: #f5c35b;
+  font-size: calc(11px * var(--hp-text-scale));
+  font-weight: 600;
+}
+
+.hp-capture-footer {
+  flex: none;
+  min-width: 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--hp-line);
+}
+
+.hp-capture-status {
+  margin: 0;
+  color: var(--hp-muted);
+  font-size: calc(11px * var(--hp-text-scale));
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.hp-capture-status.is-error {
+  color: #f5c35b;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hp-capture-action-btn {
+    transition: none;
+  }
+}

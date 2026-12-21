@@ -76,11 +76,13 @@ input {
   height: var(--hp-header-height);
   min-height: var(--hp-header-height);
   padding: 0 18px;
-  gap: 10px;
+  gap: 8px;
   border-bottom: 1px solid var(--hp-line);
 }
 
 .hp-provider-title {
+  flex: 1000 1 0px;
+  min-width: 0;
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -170,7 +172,7 @@ input {
 .hp-provider-icons {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   padding-right: 4px;
   border-right: 1px solid var(--hp-line-strong);
   /* With many tools in a narrow panel the row scrolls, so the buttons to its right stay in reach. */

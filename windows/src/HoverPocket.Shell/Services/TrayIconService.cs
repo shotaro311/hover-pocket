@@ -64,6 +64,7 @@ internal sealed class TrayIconService : IDisposable
         _bridgeController.SettingsChanged += OnSettingsChanged;
         _capture.StateChanged += OnCaptureChanged;
         _capture.RecordingError += OnRecordingError;
+        _capture.ScreenshotError += OnScreenshotError;
         ApplyLanguage(_bridgeController.CurrentSettings.Language);
     }
 
@@ -73,6 +74,7 @@ internal sealed class TrayIconService : IDisposable
         _bridgeController.SettingsChanged -= OnSettingsChanged;
         _capture.StateChanged -= OnCaptureChanged;
         _capture.RecordingError -= OnRecordingError;
+        _capture.ScreenshotError -= OnScreenshotError;
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();
         _applicationIcon.Dispose();
@@ -98,6 +100,7 @@ internal sealed class TrayIconService : IDisposable
     }
     private void OnCaptureChanged() => ApplyLanguage(_bridgeController.CurrentSettings.Language);
     private void OnRecordingError(string message) => _notifyIcon.ShowBalloonTip(6000, "HoverPocket — 画面収録", message, WinForms.ToolTipIcon.Error);
+    private void OnScreenshotError(string message) => _notifyIcon.ShowBalloonTip(6000, "HoverPocket — スクリーンショット", message, WinForms.ToolTipIcon.Warning);
 
     private async Task CheckForUpdatesFromTrayAsync()
     {

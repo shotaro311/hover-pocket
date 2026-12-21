@@ -380,3 +380,24 @@ select,textarea { max-width: 100%; }
   padding: 0;
   color: var(--muted);
 }
+
+.capture-settings { display: grid; gap: 12px; }
+.capture-settings-group { display: grid; gap: 8px; }
+.capture-settings-label { color: var(--muted); font-size: 12px; font-weight: 600; }
+.capture-settings-folders { display: grid; gap: 10px; }
+.capture-settings-folder-row {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.capture-settings-folder-meta { display: grid; gap: 4px; min-width: 0; }
+.capture-settings-folder-meta strong { font-size: 13px; font-weight: 600; }
+.capture-settings-path {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.capture-settings .settings-note { margin-top: 0; }

@@ -1,0 +1,216 @@
+.hp-pcmon {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  gap: 8px;
+  font-size: calc(12px * var(--hp-text-scale));
+}
+
+.hp-pcmon-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+}
+
+.hp-pcmon-body::-webkit-scrollbar {
+  display: none;
+}
+
+.hp-pcmon-loading {
+  margin: 0;
+  color: var(--hp-muted);
+  font-size: calc(12px * var(--hp-text-scale));
+}
+
+.hp-pcmon-grid {
+  --pcmon-min-column: calc(150px * var(--hp-text-scale));
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(var(--pcmon-min-column), calc((100% - (var(--pcmon-columns, 3) - 1) * 8px) / var(--pcmon-columns, 3))), 1fr));
+  gap: 8px;
+  min-width: 0;
+  align-items: start;
+}
+
+.hp-pcmon-grid[hidden],
+.hp-pcmon-card[hidden],
+.hp-pcmon-row[hidden],
+.hp-pcmon-bar[hidden],
+.hp-pcmon-note-card[hidden],
+.hp-pcmon-error[hidden],
+.hp-pcmon-loading[hidden] {
+  display: none;
+}
+
+.hp-pcmon-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hp-line);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.hp-pcmon-card-total {
+  grid-column: 1 / -1;
+  gap: 4px;
+}
+
+.hp-pcmon-card-title {
+  margin: 0;
+  color: var(--hp-muted);
+  font-size: calc(11px * var(--hp-text-scale));
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-pcmon-total-reading {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+.hp-pcmon-total-number {
+  color: var(--hp-text);
+  font-size: calc(24px * var(--hp-text-scale));
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.hp-pcmon-total-unit {
+  color: var(--hp-muted);
+  font-size: calc(12px * var(--hp-text-scale));
+  font-weight: 600;
+}
+
+.hp-pcmon-breakdown {
+  margin: 0;
+  color: var(--hp-text);
+  font-size: calc(11px * var(--hp-text-scale));
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+  overflow-wrap: anywhere;
+}
+
+.hp-pcmon-disclaimer {
+  margin: 2px 0 0;
+  color: var(--hp-dim);
+  font-size: calc(10px * var(--hp-text-scale));
+  line-height: 1.35;
+}
+
+.hp-pcmon-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.hp-pcmon-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  row-gap: 2px;
+  min-width: 0;
+}
+
+.hp-pcmon-label {
+  color: var(--hp-muted);
+  font-size: calc(11px * var(--hp-text-scale));
+  white-space: nowrap;
+}
+
+.hp-pcmon-value {
+  margin-left: auto;
+  color: var(--hp-text);
+  font-size: calc(12px * var(--hp-text-scale));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+  white-space: nowrap;
+}
+
+.hp-pcmon-value.is-muted {
+  color: var(--hp-muted);
+  font-weight: 400;
+}
+
+.hp-pcmon-row.is-high .hp-pcmon-value {
+  color: var(--hp-danger);
+}
+
+.hp-pcmon-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: #161b22;
+  overflow: hidden;
+}
+
+.hp-pcmon-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: var(--hp-accent-2);
+  transition: width 160ms ease;
+}
+
+.hp-pcmon-row.is-high .hp-pcmon-fill {
+  background: var(--hp-danger);
+}
+
+.hp-pcmon-note-card {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--hp-line);
+  border-radius: 8px;
+  color: var(--hp-muted);
+  font-size: calc(11px * var(--hp-text-scale));
+}
+
+.hp-pcmon-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: none;
+  min-width: 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--hp-line);
+  font-size: calc(11px * var(--hp-text-scale));
+}
+
+.hp-pcmon-updated {
+  color: var(--hp-muted);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+  white-space: nowrap;
+}
+
+.hp-pcmon-error {
+  color: #f5c35b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hp-pcmon-fill {
+    transition: none;
+  }
+}

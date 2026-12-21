@@ -227,6 +227,26 @@ internal sealed class UiVerifier
                     _failures.Add("calendar: editor was replaced after the pointer left the day cell");
                 }
 
+                if (!result.StickyDoubleClickOk)
+                {
+                    _failures.Add("sticky: board double-click creation or duplicate guard failed");
+                }
+
+                if (!result.PcMonitorRenderedOk)
+                {
+                    _failures.Add("pc-monitor: memory row did not render within 3s");
+                }
+
+                if (!result.PcMonitorLayoutOk)
+                {
+                    _failures.Add("pc-monitor: cards left an empty column or a label/value overflowed its card");
+                }
+
+                if (!result.CaptureToolRenderedOk)
+                {
+                    _failures.Add("capture: three capture action buttons did not render");
+                }
+
                 if (!result.TimerLayoutOk)
                 {
                     _failures.Add("timer: responsive cards overflowed or did not use the available width");
@@ -337,7 +357,9 @@ internal sealed class UiVerifier
                 _controller.SetPointerSimulationForVerify(monitor.Left + 10, monitor.Bottom - 10);
                 await VerifyHiddenPanelTimerAsync(withSecondaryView: true);
                 await VerifyHiddenPanelTimerAsync(withSecondaryView: false);
+                await VerifyHiddenPanelPcMonitorAsync();
                 await VerifyLiquidSettingsSurfaceAsync();
+                await CaptureUiSnapshotsIfRequestedAsync();
             }
 
             if (_controller.Panel.ProcessFailures.Count > 0)
@@ -499,6 +521,131 @@ internal sealed class UiVerifier
                 import('/js/bridge.js').then(({ request }) => request('timer.stopAlert'));
                 """);
         }
+    }
+
+    private async Task VerifyHiddenPanelPcMonitorAsync()
+    {
+        var monitor = _controller.Layouts[0].Monitor.Bounds;
+        var entry = _controller.Layouts[0].AccessSurface.PhysicalRect;
+        var webView = _controller.Panel.WebView!;
+        _controller.SetPointerSimulationForVerify(entry.Left + entry.Width / 2, entry.Top);
+        await _controller.ShowPanelForUiVerifyAsync();
+
+        var beforeSelect = _controller.PanelBridgeController.PcMonitorSampleCountForVerify;
+        await webView.ExecuteScriptAsync("""
+            import('/js/bridge.js').then(({ request }) => request('provider.select', { id: 'pc-monitor' }));
+            """);
+
+        if (!await WaitForSampleCountIncreaseAsync(beforeSelect, TimeSpan.FromSeconds(2)))
+        {
+            _failures.Add("pc-monitor: sampling did not start");
+            return;
+        }
+
+        try
+        {
+            _controller.SetPointerSimulationForVerify(monitor.Left + 10, monitor.Bottom - 10);
+            await _controller.HidePanelForVerifyAsync();
+            await Task.Delay(500);
+            var countWhileHidden = _controller.PanelBridgeController.PcMonitorSampleCountForVerify;
+            await Task.Delay(2500);
+            var countAfterWait = _controller.PanelBridgeController.PcMonitorSampleCountForVerify;
+            if (countAfterWait != countWhileHidden)
+            {
+                _failures.Add("pc-monitor: sampling continued while the panel was hidden");
+            }
+
+            var beforeRemount = _controller.PanelBridgeController.PcMonitorSampleCountForVerify;
+            await webView.ExecuteScriptAsync("""
+                import('/js/bridge.js').then(async ({ request }) => {
+                    await request('provider.select', { id: 'calendar' });
+                    await request('provider.select', { id: 'pc-monitor' });
+                });
+                """);
+            await Task.Delay(1000);
+            var countAfterRemount = _controller.PanelBridgeController.PcMonitorSampleCountForVerify;
+            await Task.Delay(2500);
+            var countAfterRemountWait = _controller.PanelBridgeController.PcMonitorSampleCountForVerify;
+            var visibilityStateJson = await webView.ExecuteScriptAsync("document.visibilityState");
+            var visibilityState = JsonSerializer.Deserialize<string?>(visibilityStateJson, BridgeJson.Options) ?? visibilityStateJson;
+            VerifyConsole.WriteLine(
+                $"pc-monitor hidden remount: visibilityState={visibilityState}, samplesAfterRemount={countAfterRemountWait - beforeRemount}");
+            if (countAfterRemountWait != countAfterRemount)
+            {
+                _failures.Add("pc-monitor: sampling continued after remounting while the panel was hidden");
+            }
+
+            var beforeReopen = _controller.PanelBridgeController.PcMonitorSampleCountForVerify;
+            _controller.SetPointerSimulationForVerify(entry.Left + entry.Width / 2, entry.Top);
+            await _controller.ShowPanelForUiVerifyAsync();
+            if (!await WaitForSampleCountIncreaseAsync(beforeReopen, TimeSpan.FromSeconds(2)))
+            {
+                _failures.Add("pc-monitor: sampling did not resume after the panel reopened");
+            }
+        }
+        finally
+        {
+            _controller.SetPointerSimulationForVerify(entry.Left + entry.Width / 2, entry.Top);
+            await _controller.ShowPanelForUiVerifyAsync();
+        }
+    }
+
+    private async Task CaptureUiSnapshotsIfRequestedAsync()
+    {
+        var folder = Environment.GetEnvironmentVariable("HOVERPOCKET_UI_SNAPSHOT_DIR");
+        if (string.IsNullOrEmpty(folder))
+        {
+            return;
+        }
+
+        try
+        {
+            var entry = _controller.Layouts[0].AccessSurface.PhysicalRect;
+            _controller.SetPointerSimulationForVerify(entry.Left + entry.Width / 2, entry.Top);
+            await _controller.ShowPanelForUiVerifyAsync();
+            var web = _controller.Panel.WebView;
+            if (web?.CoreWebView2 is null)
+            {
+                return;
+            }
+
+            Directory.CreateDirectory(folder);
+            foreach (var id in new[] { "pc-monitor", "capture", "sticky", "calendar" })
+            {
+                try
+                {
+                    await web.ExecuteScriptAsync(
+                        $"import('/js/bridge.js').then(({{ request }}) => request('provider.select', {{ id: '{id}' }}));");
+                    await Task.Delay(1500);
+                    await using var output = File.Create(Path.Combine(folder, $"ui-{id}.png"));
+                    await web.CoreWebView2.CapturePreviewAsync(
+                        Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png,
+                        output);
+                }
+                catch
+                {
+                }
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task<bool> WaitForSampleCountIncreaseAsync(long baseline, TimeSpan timeout)
+    {
+        var deadline = DateTimeOffset.UtcNow + timeout;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (_controller.PanelBridgeController.PcMonitorSampleCountForVerify > baseline)
+            {
+                return true;
+            }
+
+            await Task.Delay(50);
+        }
+
+        return _controller.PanelBridgeController.PcMonitorSampleCountForVerify > baseline;
     }
 
     private async Task<bool> WaitForScriptFlagAsync(string script)

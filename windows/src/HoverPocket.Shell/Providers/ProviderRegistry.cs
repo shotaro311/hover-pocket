@@ -66,7 +66,19 @@ internal sealed class ProviderRegistry
                 "AI Usage",
                 "gauge",
                 "AI usage and balances",
-                "Check available limits and balances for connected services.")
+                "Check available limits and balances for connected services."),
+            new ProviderDescriptor(
+                "pc-monitor",
+                "PC Monitor",
+                "activity",
+                "CPU, memory, and GPU monitor",
+                "Monitor CPU usage, CPU and NVIDIA GPU power, memory, and VRAM every second."),
+            new ProviderDescriptor(
+                "capture",
+                "Capture",
+                "camera",
+                "Screenshots and screen recording",
+                "Take screenshots, record a region or screen, and choose where captures are saved.")
         ]);
     }
 

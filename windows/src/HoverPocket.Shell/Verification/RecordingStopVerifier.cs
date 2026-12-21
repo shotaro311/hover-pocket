@@ -12,7 +12,8 @@ namespace HoverPocket.Shell.Verification;
 
 /// <summary>
 /// While a screen recording runs, the open panel shows a stop button in its header. Pressing it stops the
-/// recording and saves it to the library, and the button leaves the tool icons where they were.
+/// recording and saves it to the library, and the button leaves the tool icons where they were. It also
+/// verifies that the Capture panel tool follows the live capture controller state.
 /// </summary>
 internal static class RecordingStopVerifier
 {
@@ -39,6 +40,11 @@ internal static class RecordingStopVerifier
                 await Task.Delay(50);
             }
         }
+        async Task CheckUntil(Func<Task<bool>> ready, string failureMessage)
+        {
+            try { await Until(ready, failureMessage); }
+            catch (TimeoutException) { failures.Add(failureMessage); }
+        }
         bool PanelRecording() => JsonSerializer.SerializeToElement(bridge.BuildState(BridgeSurface.Panel))
             .GetProperty("capture").GetProperty("recording").GetBoolean();
         const string headerRects = """
@@ -55,6 +61,21 @@ internal static class RecordingStopVerifier
             fixture.Show();
             var item = WindowsGraphicsCapturePreviewService.CreateCaptureItemForWindow(new WindowInteropHelper(fixture).Handle);
 
+            await Js("document.querySelector('[data-provider-icons] button[data-provider-id=\"capture\"]')?.click()");
+            await CheckUntil(async () => await Js("""
+                (() => {
+                  const root = document.querySelector('.hp-capture');
+                  if (!root) return false;
+                  const actions = [...root.querySelectorAll('[data-capture-action]')];
+                  if (actions.length !== 3 || !actions.every(b => !b.disabled)) return false;
+                  const destTitle = root.querySelector('.hp-capture-dest-title');
+                  const destCard = destTitle?.closest('.hp-capture-card');
+                  if (!destCard || destCard.hidden || destTitle.textContent !== '保存先: 素材ライブラリ') return false;
+                  const status = root.querySelector('.hp-capture-status');
+                  return Boolean(status && status.textContent !== '撮影を利用できません。');
+                })()
+                """) == "true", "capture tool: the panel tool did not become usable with a capture controller attached");
+
             if (PanelRecording() || await Js("document.querySelector('[data-record-stop]').hidden") != "true")
                 failures.Add("recording stop: button shown before a recording starts");
             var before = await Js(headerRects);
@@ -65,6 +86,17 @@ internal static class RecordingStopVerifier
                 (() => { const b = document.querySelector('[data-record-stop]');
                   return !b.hidden && !b.disabled && b.textContent === '録画を停止' && getComputedStyle(b).display !== 'none'; })()
                 """) == "true", "recording stop: header button did not appear while recording");
+            await CheckUntil(async () => await Js("""
+                (() => {
+                  const root = document.querySelector('.hp-capture');
+                  const banner = root?.querySelector('.hp-capture-recording');
+                  const stop = banner?.querySelector('.hp-capture-stop-btn');
+                  const actions = [...(root?.querySelectorAll('[data-capture-action]') ?? [])];
+                  return Boolean(banner && !banner.hidden && banner.getClientRects().length > 0
+                    && stop && !stop.disabled && stop.textContent === '停止して保存'
+                    && actions.length === 3 && actions.every(b => b.disabled));
+                })()
+                """) == "true", "capture tool: the recording banner did not appear or the capture buttons stayed enabled while recording");
             if (await Js(headerRects) != before) failures.Add("recording stop: the stop button moved the tool icons");
             if (Environment.GetEnvironmentVariable("HOVERPOCKET_RECORDING_STOP_SNAPSHOT_DIR") is { Length: > 0 } folder)
             {
@@ -114,6 +146,17 @@ internal static class RecordingStopVerifier
             var saved = await store.QueryAsync(new());
             if (saved.Items.Count(asset => asset.Kind == "video") != 1) failures.Add("recording stop: stopping from the panel did not save one video");
             if (PanelRecording()) failures.Add("recording stop: panel state still reports recording");
+            await CheckUntil(async () => await Js("""
+                (() => {
+                  const root = document.querySelector('.hp-capture');
+                  const banner = root?.querySelector('.hp-capture-recording');
+                  const actions = [...(root?.querySelectorAll('[data-capture-action]') ?? [])];
+                  const lastName = root?.querySelector('.hp-capture-last-name');
+                  return Boolean(banner && banner.hidden
+                    && actions.length === 3 && actions.every(b => !b.disabled)
+                    && lastName && !lastName.closest('[hidden]') && lastName.textContent.trim().length > 0);
+                })()
+                """) == "true", "capture tool: the banner stayed or the last saved recording was not shown after saving");
 
             // Region recording captures the whole monitor: the panel and any window created meanwhile stay out of it.
             var panelHandle = controller.Panel.Hwnd;
@@ -157,7 +200,7 @@ internal static class RecordingStopVerifier
 
         if (failures.Count == 0)
         {
-            VerifyConsole.WriteLine("PASS recording stop: header button appears while recording, keeps the icons in place, stops and saves, then hides");
+            VerifyConsole.WriteLine("PASS recording stop: header button appears while recording, keeps the icons in place, stops and saves, then hides; the Capture tool follows the real capture controller");
             return 0;
         }
         VerifyConsole.WriteLine("FAIL recording stop verify:");

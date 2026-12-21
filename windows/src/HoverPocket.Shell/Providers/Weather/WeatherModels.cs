@@ -32,17 +32,64 @@ internal sealed record WeatherRegion(string Id, string JapaneseName, string Engl
         Latitude, Longitude, "Asia/Tokyo", "japaneseRegion", Id);
 }
 
-internal sealed record WeatherDay(string Date, int WeatherCode, double HighTemperature,
-    double LowTemperature, int PrecipitationProbability);
+internal sealed record WeatherCondition(string Symbol, string Japanese, string English);
 
-internal sealed record WeatherForecast(string LocationID, string TemperatureScale, string TimezoneIdentifier,
-    DateTimeOffset FetchedAt, double CurrentTemperature, int CurrentWeatherCode, WeatherDay[] Days)
+internal sealed record WeatherObservation(string? StationName, string? StationNameEnglish, string ObservedAt);
+
+internal sealed record WeatherAttribution(
+    string? PublishingOffice,
+    string? ReportDatetime,
+    string ForecastUrl,
+    string? ObservationUrl);
+
+internal sealed record WeatherDay(
+    string Date,
+    int WeatherCode,
+    double? HighTemperature,
+    double? LowTemperature,
+    int? PrecipitationProbability,
+    WeatherCondition? Condition = null,
+    string? Detail = null,
+    bool HighObserved = false,
+    bool LowObserved = false);
+
+internal sealed record WeatherForecast(
+    string LocationID,
+    string TemperatureScale,
+    string TimezoneIdentifier,
+    DateTimeOffset FetchedAt,
+    double? CurrentTemperature,
+    int CurrentWeatherCode,
+    WeatherDay[] Days,
+    string Source = "open-meteo",
+    WeatherCondition? CurrentCondition = null,
+    WeatherObservation? CurrentObservation = null,
+    WeatherAttribution? Attribution = null,
+    string? Notice = null)
 {
-    public bool IsValid => !string.IsNullOrWhiteSpace(TimezoneIdentifier) && double.IsFinite(CurrentTemperature)
-        && Days is { Length: 8 } && Days.All(day => day is not null
-            && DateOnly.TryParseExact(day.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
-            && double.IsFinite(day.HighTemperature) && double.IsFinite(day.LowTemperature)
-            && day.PrecipitationProbability is >= 0 and <= 100);
+    public bool IsValid => Validate();
+
+    private bool Validate()
+    {
+        if (string.IsNullOrWhiteSpace(TimezoneIdentifier)) return false;
+        if (Source is not ("jma" or "open-meteo")) return false;
+        if (CurrentTemperature is { } current && !double.IsFinite(current)) return false;
+        if (Days is not { Length: >= 1 and <= 8 }) return false;
+        DateOnly firstDate = default;
+        for (var i = 0; i < Days.Length; i++)
+        {
+            var day = Days[i];
+            if (day is null) return false;
+            if (!DateOnly.TryParseExact(day.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
+                return false;
+            if (i == 0) firstDate = date;
+            else if (date != firstDate.AddDays(i)) return false;
+            if (day.HighTemperature is { } high && !double.IsFinite(high)) return false;
+            if (day.LowTemperature is { } low && !double.IsFinite(low)) return false;
+            if (day.PrecipitationProbability is { } pop && pop is < 0 or > 100) return false;
+        }
+        return true;
+    }
 }
 
 internal sealed record WeatherState(WeatherLocation Location, string TemperatureScale,

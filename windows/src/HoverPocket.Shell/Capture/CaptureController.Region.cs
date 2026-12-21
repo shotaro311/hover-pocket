@@ -14,6 +14,12 @@ internal sealed partial class CaptureController
         _busy = true; CloseToast(); _window?.Hide();
         try
         {
+            var options = _preferences with { FolderId = useCurrentFolder ? folder : _preferences.FolderId };
+            var target = useCurrentFolder
+                ? CaptureTarget.ForLibrary(folder, CaptureDestination.KindRecording)
+                : CaptureTarget.FromPreferences(options, CaptureDestination.KindRecording);
+            if (target.IsFolder)
+                await Task.Run(() => CaptureDestination.EnsureFolderReadyForRecording(target.TargetFolder!, target.IsDefaultFolder));
             await _hideShell(); await Task.Delay(160);
             var desktop = System.Windows.Forms.SystemInformation.VirtualScreen;
             var image = await Task.Run(() => ScreenshotSelectionWindow.CaptureDesktop(desktop));
@@ -27,7 +33,7 @@ internal sealed partial class CaptureController
             var item = WindowsGraphicsCapturePreviewService.CreateCaptureItemForMonitor(monitor.Handle);
             // The whole monitor is captured and cropped, so keep the panel (opened to press stop) out of the video.
             _voiceCaptureExclusion = new CaptureWindowExclusion();
-            await BeginRecordingAsync(item, _preferences with { FolderId = useCurrentFolder ? folder : _preferences.FolderId }, null, CancellationToken.None, crop);
+            await BeginRecordingAsync(item, options, target, null, CancellationToken.None, crop);
         }
         catch (Exception ex) { _voiceCaptureExclusion?.Dispose(); _voiceCaptureExclusion = null; Report("範囲収録を開始できません: " + ex.Message); RecordingError?.Invoke(_status); }
         finally { _restoreShell(); _busy = false; Report(_status); }

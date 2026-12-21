@@ -12,6 +12,9 @@ const GRID_SIZES = [
   { id: "large", label: "L" },
 ];
 
+const BOARD_DBLCLICK_EXCLUDED =
+  ".sticky-note, .sticky-editor, .sticky-trash, .sticky-menu, button, input, textarea, select, [contenteditable]";
+
 let bridgeRequest = null;
 let containerEl = null;
 let appState = null;
@@ -24,6 +27,7 @@ let draggingNoteId = null;
 let dropTargetNoteId = null;
 let trashTargeted = false;
 let menu = null;
+let creatingNote = false;
 const pendingNewNoteIds = new Set();
 
 /**
@@ -167,10 +171,20 @@ function renderGridSizeButtons() {
 
 function renderBoard() {
   const board = element("div", { className: "sticky-board" });
+  board.addEventListener("dblclick", (event) => {
+    if (event.button !== 0 || !isBoardEmptySpaceTarget(event.target, board)) {
+      return;
+    }
+    void createNote(selectedNewColor);
+  });
   const notes = stickyState.notes ?? [];
 
   if (notes.length === 0) {
-    board.append(element("div", { className: "sticky-empty" }, tx("付箋はありません", "No notes")));
+    board.append(element(
+      "div",
+      { className: "sticky-empty" },
+      tx("付箋はありません。ダブルクリックで追加できます。", "No notes. Double-click to add one."),
+    ));
   } else {
     const grid = element("div", { className: "sticky-grid" });
     grid.addEventListener("click", (event) => {
@@ -186,6 +200,19 @@ function renderBoard() {
 
   board.append(renderTrashDropZone());
   return board;
+}
+
+function isBoardEmptySpaceTarget(target, board) {
+  const elementTarget = target instanceof Element ? target : target?.parentElement;
+  if (!elementTarget || !board.contains(elementTarget)) {
+    return false;
+  }
+  if (elementTarget.closest(BOARD_DBLCLICK_EXCLUDED)) {
+    return false;
+  }
+  return elementTarget === board
+    || elementTarget.classList.contains("sticky-grid")
+    || Boolean(elementTarget.closest(".sticky-empty"));
 }
 
 function renderPreviewCard(note, index) {
@@ -516,21 +543,34 @@ function renderMenuButton(text, onClick, tone = "") {
 }
 
 async function createNote(color) {
-  await finishEditing();
-  if (draft) return;
-  const result = await updateState("sticky.create", { color });
-  const note = result?.note;
-  if (note?.id) {
-    pendingNewNoteIds.add(note.id);
-    selectedNoteId = note.id;
-    draft = {
-      id: note.id,
-      title: note.title ?? "",
-      body: note.body ?? "",
-      color: note.color ?? color,
-    };
+  if (creatingNote) {
+    return;
   }
-  render();
+
+  creatingNote = true;
+  try {
+    await finishEditing();
+    if (draft) {
+      return;
+    }
+
+    const result = await updateState("sticky.create", { color });
+    const note = result?.note;
+    if (note?.id) {
+      pendingNewNoteIds.add(note.id);
+      selectedNoteId = note.id;
+      draft = {
+        id: note.id,
+        title: note.title ?? "",
+        body: note.body ?? "",
+        color: note.color ?? color,
+      };
+      menu = null;
+    }
+    render();
+  } finally {
+    creatingNote = false;
+  }
 }
 
 async function beginEditing(note) {

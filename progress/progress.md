@@ -1,9 +1,14 @@
 ---
 project_slug: hover-menu-preview
-updated: 2026-12-12
-updated_by: codex
+updated: 2026-12-21
+updated_by: claude
 status: production-macos-0.2.22; production-windows-0.2.26
 ---
+
+## 2026-12-21 Windows: PCモニター・撮影ツール・気象庁の天気・付箋のダブルクリック（未配信）
+
+- ユーザーの依頼で、Windows版に「PC Monitor」（CPU・メモリ・NVIDIA GPUの使用率と電力、CPU＋GPUの電力の合計）と「Capture」（素材ライブラリを出していなくても撮れる。スクリーンショットと動画の保存先を設定でフォルダーにできる）を足し、日本の地点の天気を気象庁の予報とアメダスの観測に切り替え、付箋は空いた場所のダブルクリックで作れるようにした。実装はCodexを使わずNeon（Gemini 4 Neon）に11回依頼し、Claudeが検収した。macOS版は変えていない。
+- 検証用worktree（ブランチ `claude/win-monitor-capture-weather-sticky`）で、ビルドの警告0、CIと同じ確認、`--verify` の13種と ui（撮影・録画停止・素材ライブラリの音声のモードを含む）が合格。ai-usageの2件の失敗は変更前の `a592bb5` と同じ。気象庁の実データ（17時・5時・11時の発表）で7地点を手本の計算と照らして差0件。本番のアプリでの撮影、コンセントで測る電力、GitHubのCIでの実行は未確認。コミット・配信は未実施。[作業記録](2026-12/2026-12-21_hover-pocket-windows-monitor-capture-weather-sticky.md)
 
 ## 2026-12-12 macOS 0.2.22・Windows 0.2.26 配信
 
