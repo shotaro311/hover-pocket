@@ -1,4 +1,4 @@
-# 2026-12-21 Windows: Codexの道具の経路の確認が、起動のたびにフォルダーを残す不具合の修正（未配信）
+# 2026-12-21 Windows: Codexの道具の経路の確認が、起動のたびにフォルダーを残す不具合の修正（Windows 0.2.28で配信）
 
 実施: Claude（Opus 5.5）。0.2.27へ更新したときの利用データの照合で見つかった件を、別のセッションから頼まれて直した。作業用のworktreeのブランチ `claude/win-voice-routechecks-cleanup`（`origin/main` の `112489d` から）。コミットは `46f3696`（修正）、`df04f26`（1回目のレビューを受けた修正）、`5d3cf20`（検証の後片付け）、`36c37f6`（2回目のレビューの提案）と、この記録。macOS版は変えていない。
 
@@ -71,7 +71,7 @@ Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^[0
 
 ## 残り
 
-- 配信はまだ（版は上げていない）。直した版を入れると、既存の69フォルダーは最初の確認で消える（上の「既存のフォルダーの片付け」）。
+- ユーザーの「配信して」で、Windows 0.2.28として配信した（[配信記録](2026-12-21_hover-pocket-windows-0228-release.md)）。この端末はまだ0.2.27で、`RouteChecks` には71フォルダーある（配信の時点）。0.2.28を入れると、最初の確認で消える（上の「既存のフォルダーの片付け」）。
 - PR #60（設定の窓の競合の修正、まだ取り込んでいない）は、`progress/progress.md` の先頭がこの取り込みと重なる。両方の項目を残せば解ける。
 - 気づいた別件（手を付けていない）:
   - `VoiceNativeVerifier`（`--verify voice` の一部）が `%TEMP%\HoverPocket-VoiceNative-<GUID>` を作ったまま消さない。

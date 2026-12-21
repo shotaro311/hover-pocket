@@ -198,7 +198,7 @@ production resolverは、固定先のexact binaryと準備済みcontrol-planeが
 
 ## Windows updates and release packaging
 
-`0.2.28`は、2つの不具合を直します。Controlsのメディアのプレビュー中に、再生しているアプリの窓へWindowsの撮影中の枠が出ないようにしました。ビルド20348以降のWindows（Windows 11など）で、Windowsが枠なしの撮影を許可している場合に効きます（許可は起動時に問い合わせます。設定の「プライバシーとセキュリティ」→「スクリーンショットの枠」で拒否されているときとWindows 10では、今までどおり枠が出ます）。音声会話とチャットの前に走る道具の経路の確認が、`%APPDATA%\HoverPocket\CodexVoice\RouteChecks` に使い捨てのCodexホームを残していたので、確認のあとに消すようにしました。前の版が残したフォルダーは、次の確認のときに、作られてから1時間を過ぎたものだけを消します（ごみ箱は通しません）。[プレビューの枠の記録](../progress/2026-12/2026-12-21_hover-pocket-windows-preview-border.md)、[確認のフォルダーの記録](../progress/2026-12/2026-12-21_hover-pocket-windows-routechecks-cleanup.md)。
+`0.2.28`は、2つの不具合を直します。Controlsのメディアのプレビュー中に、再生しているアプリの窓へWindowsの撮影中の枠が出ないようにしました。ビルド20348以降のWindows（Windows 11など）で、Windowsが枠なしの撮影を許可している場合に効きます（許可は起動時に問い合わせます。設定の「プライバシーとセキュリティ」→「スクリーンショットの境界線」で許可していないときとWindows 10では、今までどおり枠が出ます）。音声会話とチャットの前に走る道具の経路の確認が、`%APPDATA%\HoverPocket\CodexVoice\RouteChecks` に使い捨てのCodexホームを残していたので、確認のあとに消すようにしました。前の版が残したフォルダーは、次の確認のときに、作られてから1時間を過ぎたものだけを消します（ごみ箱は通しません）。[プレビューの枠の記録](../progress/2026-12/2026-12-21_hover-pocket-windows-preview-border.md)、[確認のフォルダーの記録](../progress/2026-12/2026-12-21_hover-pocket-windows-routechecks-cleanup.md)。
 
 `0.2.27`は、PCの使用率と電力を出すツール「PC Monitor」と、素材ライブラリを出していなくても撮れるツール「Capture」を足します。PC Monitorは、CPUとメモリの使用率、CPUの電力（パフォーマンスカウンターのEnergy Meter）、NVIDIA GPUの使用率・電力・VRAMと、CPUとGPUの電力の合計を出します（コンセントで測るPC全体の電力ではありません）。撮影の保存先は、設定の［撮影］で素材ライブラリ（既定）かフォルダーを選べ、フォルダーではスクリーンショットと動画の保存先を別々に指定できます。日本の地点の天気は気象庁の予報とアメダスの観測を使い（取れないときはOpen-Meteo）、付箋は空いた場所のダブルクリックで作れます。[作業記録](../progress/2026-12/2026-12-21_hover-pocket-windows-monitor-capture-weather-sticky.md)。
 

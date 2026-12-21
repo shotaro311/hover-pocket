@@ -2,18 +2,23 @@
 project_slug: hover-menu-preview
 updated: 2026-12-21
 updated_by: claude
-status: production-macos-0.2.22; production-windows-0.2.27
+status: production-macos-0.2.22; production-windows-0.2.28
 ---
 
-## 2026-12-21 Windows: メディアのプレビュー中に、再生元の窓へ撮影中の枠が出ないようにする（未配信）
+## 2026-12-21 Windows 0.2.28 配信
+
+- ユーザーの「配信して」で、PR #61（確認のフォルダーの片付け）と PR #62（プレビュー中の撮影の枠）を入れた [Windows 0.2.28 公開ベータ](https://github.com/shotaro311/hover-pocket/releases/tag/win-v0.2.28) を、版を上げた `176defa` から `--latest=false` で公開した（23:19）。mainのCIは1回目が設定の窓の以前からの競合（PR #60が直す）で落ち、失敗したjobの流し直しで全部合格した。公開する版のアプリそのもので、マウスを動かさない `--verify` の5種（voice は本物のCodexで）が合格し、公開後の読み直しは99項目合格。GitHubのLatestとmacOSのappcastは変わっていない。公式ページ（GitHub Pagesと、Cloudflareの公式2ドメイン）とREADMEのダウンロード先も0.2.28に替えた。macOSは不変。
+- この端末の本番のアプリは0.2.27のまま（更新はユーザーの指示を待つ）。0.2.28へ更新すると、`RouteChecks` に溜まった71フォルダーが最初の確認でごみ箱を通さずに消える。設定の窓の競合の修正（PR #60）は入っていない。[配信記録](2026-12/2026-12-21_hover-pocket-windows-0228-release.md)
+
+## 2026-12-21 Windows: メディアのプレビュー中に、再生元の窓へ撮影中の枠が出ないようにする（Windows 0.2.28で配信）
 
 - ユーザーが見たパネルのまわりのピンクの枠は、Windowsが「撮影中」と示す枠で、HoverPocketの不具合ではなかった（AIの画面操作の道具が撮ったときのものと見られる）。本番のアプリを再起動して消え、データは再起動の前後で同じだった。調べる途中で、コントロールのメディアのプレビューが、再生しているアプリの窓を枠ありで撮っていると分かり、ユーザーの「直して」で直した。Windowsが枠なしの撮影を許すとき（この端末は許している）は枠を消し、許さないときとWindows 10では今までどおり枠が出る。許可の問い合わせはアプリの起動時に済ませ、プレビューの開始では待たない。スクリーンショットと録画は変えていない。ほかの道具がHoverPocketを撮ったときの枠は、この修正では消えない。
-- 作業用worktree（ブランチ `claude/win-preview-capture-borderless`）で、ReleaseとDebug（警告をエラー扱い）のビルドは警告0。本物の `HoverPocket.Shell.dll` でプレビューを動かして窓の外の画面の色を測り、0.2.27では枠が出て、直した版では出ないことを確かめた（どちらもプレビューは live）。許可の扱いは窓を出さない試験19項目で、既存の確認は `--verify controls` で確かめた（合格）。Gemini Neonのレビューは2回目で重大・要修正なし（2回目のあとに提案に沿った数行を3か所入れ、見せ直していない）。CIの機械には再生中のメディアがないので、CIは枠を消す設定までは通らない。一方、起動時の問い合わせは `--verify ui` などでCIの機械でも走る。拒否された場合、Windows 10、本番での実際のメディアの窓は未確認。ユーザーの「PRを作って」で PR #62 を作り、PRのCI（`--verify ui` を含む。このPCでは流していない）が合格し、GitHub上のCodexの自動レビューは指摘なし。「取り込んで」でスカッシュで取り込んだ（`157b03c`）。配信はまだ。[作業記録](2026-12/2026-12-21_hover-pocket-windows-preview-border.md)
+- 作業用worktree（ブランチ `claude/win-preview-capture-borderless`）で、ReleaseとDebug（警告をエラー扱い）のビルドは警告0。本物の `HoverPocket.Shell.dll` でプレビューを動かして窓の外の画面の色を測り、0.2.27では枠が出て、直した版では出ないことを確かめた（どちらもプレビューは live）。許可の扱いは窓を出さない試験19項目で、既存の確認は `--verify controls` で確かめた（合格）。Gemini Neonのレビューは2回目で重大・要修正なし（2回目のあとに提案に沿った数行を3か所入れ、見せ直していない）。CIの機械には再生中のメディアがないので、CIは枠を消す設定までは通らない。一方、起動時の問い合わせは `--verify ui` などでCIの機械でも走る。拒否された場合、Windows 10、本番での実際のメディアの窓は未確認。ユーザーの「PRを作って」で PR #62 を作り、PRのCI（`--verify ui` を含む。このPCでは流していない）が合格し、GitHub上のCodexの自動レビューは指摘なし。「取り込んで」でスカッシュで取り込んだ（`157b03c`）。Windows 0.2.28で配信した。[作業記録](2026-12/2026-12-21_hover-pocket-windows-preview-border.md)
 
-## 2026-12-21 Windows: Codexの道具の経路の確認が、起動のたびにフォルダーを残す不具合の修正（未配信）
+## 2026-12-21 Windows: Codexの道具の経路の確認が、起動のたびにフォルダーを残す不具合の修正（Windows 0.2.28で配信）
 
 - 音声会話とチャットの前に走る確認（`CodexVoiceToolRouteProbe`）が、`%APPDATA%\HoverPocket\CodexVoice\RouteChecks` に使い捨てのCodexホームを作って消していなかった。この端末には2026-10-04から69フォルダー、194.5MBが溜まっていた。確認が終わったら `codex.exe` の終了のあとに消し、1時間を過ぎた古いホームは次の確認で片付ける（使用中のものは名前付きのミューテックスで守る）。直した版を入れると、既存の69フォルダーは最初の確認で、ごみ箱を通さずに消える。ごみ箱を通したいときは、更新の前に作業記録のコマンドを流す。
-- 作業用worktree（ブランチ `claude/win-voice-routechecks-cleanup`）で、ビルドの警告0、`--verify voice` が合格（この端末のCodexで本物の確認を2回）。後始末の各部分を外した5通りのビルドは失敗する。CIと同じ確認は最初の版で全部合格。Gemini Neonのレビューは、1回目の要修正4件を直し、2回目は重大・要修正なし（提案3件も取り入れた）。ユーザーの「プッシュしてPR」で PR #61 を作り、PRのCI（`--verify ui` を含む。このPCでは流していない）が合格し、「取り込む」でスカッシュで取り込んだ（`4a075fb`）。配信はまだ。[作業記録](2026-12/2026-12-21_hover-pocket-windows-routechecks-cleanup.md)
+- 作業用worktree（ブランチ `claude/win-voice-routechecks-cleanup`）で、ビルドの警告0、`--verify voice` が合格（この端末のCodexで本物の確認を2回）。後始末の各部分を外した5通りのビルドは失敗する。CIと同じ確認は最初の版で全部合格。Gemini Neonのレビューは、1回目の要修正4件を直し、2回目は重大・要修正なし（提案3件も取り入れた）。ユーザーの「プッシュしてPR」で PR #61 を作り、PRのCI（`--verify ui` を含む。このPCでは流していない）が合格し、「取り込む」でスカッシュで取り込んだ（`4a075fb`）。Windows 0.2.28で配信した。[作業記録](2026-12/2026-12-21_hover-pocket-windows-routechecks-cleanup.md)
 
 ## 2026-12-21 マウスとキーボードを動かす検証の扱い
 
