@@ -18,7 +18,7 @@ internal static class CodexVoiceToolRouteProbe
     internal static async Task RunAsync(string probeRoot, Func<string, Task> probe)
     {
         _ = Task.Run(() => RemoveAbandonedHomes(probeRoot, DateTime.UtcNow, AbandonedHomeAge));
-        await InThrowawayHomeAsync(probeRoot, probe);
+        await InThrowawayHomeAsync(probeRoot, probe).ConfigureAwait(false);
     }
 
     // Each probe gets a fresh Codex home, so probes running at the same time never share state.
@@ -32,11 +32,11 @@ internal static class CodexVoiceToolRouteProbe
         using var lease = new Mutex(false, LeaseName(name));
         try
         {
-            await probe(home);
+            await probe(home).ConfigureAwait(false);
         }
         finally
         {
-            await Task.Run(() => DeleteHomeAsync(home));
+            await Task.Run(() => DeleteHomeAsync(home)).ConfigureAwait(false);
         }
     }
 

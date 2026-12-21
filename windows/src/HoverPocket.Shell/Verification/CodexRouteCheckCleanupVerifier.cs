@@ -92,7 +92,7 @@ internal static class CodexRouteCheckCleanupVerifier
 
         // A probe still running is skipped by sweeps in any process, even after the clock jumps forward.
         var leaseRoot = Path.Combine(root, "lease");
-        var release = new TaskCompletionSource();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         string? leased = null;
         var running = CodexVoiceToolRouteProbe.InThrowawayHomeAsync(leaseRoot, async home =>
         {
@@ -100,10 +100,16 @@ internal static class CodexRouteCheckCleanupVerifier
             WriteCodexHome(home);
             await release.Task;
         });
-        CodexVoiceToolRouteProbe.RemoveAbandonedHomes(leaseRoot, DateTime.UtcNow.AddHours(2), CodexVoiceToolRouteProbe.AbandonedHomeAge);
-        Require(leased is not null && Directory.Exists(leased), "a home in use survives a sweep after a clock jump");
-        release.SetResult();
-        await running;
+        try
+        {
+            CodexVoiceToolRouteProbe.RemoveAbandonedHomes(leaseRoot, DateTime.UtcNow.AddHours(2), CodexVoiceToolRouteProbe.AbandonedHomeAge);
+            Require(leased is not null && Directory.Exists(leased), "a home in use survives a sweep after a clock jump");
+        }
+        finally
+        {
+            release.TrySetResult();
+            await running;
+        }
         Require(Entries(leaseRoot) == 0, "a home in use is removed when its probe ends");
 
         // Builds before this cleanup left one home per launch: old ones go, recent ones may belong to a running probe.
@@ -221,12 +227,13 @@ internal static class CodexRouteCheckCleanupVerifier
     // A virus scanner can hold a file it has just seen; a home skipped then waits for a later sweep, so the check retries.
     private static async Task<bool> SweptAsync(string probeRoot, DateTime nowUtc, Func<bool> swept)
     {
-        for (var attempt = 1; ; attempt++)
+        for (var attempt = 1; attempt <= 5; attempt++)
         {
+            if (attempt > 1) await Task.Delay(100 * (attempt - 1));
             CodexVoiceToolRouteProbe.RemoveAbandonedHomes(probeRoot, nowUtc, CodexVoiceToolRouteProbe.AbandonedHomeAge);
-            if (swept() || attempt == 5) return swept();
-            await Task.Delay(100 * attempt);
+            if (swept()) return true;
         }
+        return false;
     }
 
     // Junctions need no privilege, so CI can make them too.
@@ -243,8 +250,10 @@ internal static class CodexRouteCheckCleanupVerifier
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();
-        await Task.WhenAll(output, error);
-        Require(process.ExitCode == 0 && (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0, "junction fixture created");
+        var messages = await Task.WhenAll(output, error);
+        var created = process.ExitCode == 0 && Directory.Exists(link)
+            && (File.GetAttributes(link) & FileAttributes.ReparsePoint) != 0;
+        Require(created, $"junction fixture created (exit {process.ExitCode}: {string.Join(" ", messages).Trim()})");
     }
 
     private static int Entries(string directory) =>
