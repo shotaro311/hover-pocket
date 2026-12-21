@@ -171,8 +171,8 @@ function renderGridSizeButtons() {
 
 function renderBoard() {
   const board = element("div", { className: "sticky-board" });
-  board.addEventListener("dblclick", (event) => {
-    if (event.button !== 0 || !isBoardEmptySpaceTarget(event.target, board)) {
+  board.addEventListener("mousedown", (event) => {
+    if (event.button !== 0 || event.detail !== 2 || !isBoardEmptySpaceTarget(event.target, board)) {
       return;
     }
     void createNote(selectedNewColor);
@@ -188,7 +188,7 @@ function renderBoard() {
   } else {
     const grid = element("div", { className: "sticky-grid" });
     grid.addEventListener("click", (event) => {
-      if (event.target === grid) {
+      if (event.target === grid && event.detail <= 1) {
         void finishEditing();
       }
     });
