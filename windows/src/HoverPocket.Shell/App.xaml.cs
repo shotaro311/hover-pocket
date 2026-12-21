@@ -80,7 +80,9 @@ public partial class App : System.Windows.Application
             var foundationResult = new VoiceFoundationVerifier().Run();
             var realtimeResult = new OpenAIRealtimeVoiceVerifier().Run();
             var nativeResult = VoiceNativeVerifier.Run();
-            Environment.ExitCode = foundationResult == 0 && realtimeResult == 0 && nativeResult == 0 ? 0 : 1;
+            var routeCheckResult = CodexRouteCheckCleanupVerifier.Run();
+            Environment.ExitCode = foundationResult == 0 && realtimeResult == 0 && nativeResult == 0
+                && routeCheckResult == 0 ? 0 : 1;
             Shutdown();
             return;
         }
