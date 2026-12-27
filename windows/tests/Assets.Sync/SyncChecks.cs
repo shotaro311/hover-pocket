@@ -129,6 +129,24 @@ internal static class SyncChecks
             for(int wait=0; wait<80 && (await b.GetAsync(id))!.Name!="常駐から同期"; wait++) { await Task.Delay(35); await b.SyncOnceAsync(); }
             Check((await b.GetAsync(id))!.Name=="常駐から同期","background loop delivers updates");
         }
+        // The resident loop leaves an unsynced library alone, and picks sync up as soon as it is turned on.
+        using(var idle=new AssetStore(Path.Combine(root,"idle-library")))
+        using(var idlePeer=new AssetStore(Path.Combine(root,"idle-peer")))
+        {
+            await idle.GetSyncStatusAsync();
+            await using var runner=new AssetSyncRunner(idle,TimeSpan.FromMilliseconds(35));
+            // Opening the DB creates and removes its -wal/-shm files, which moves the folder's timestamp.
+            async Task<bool> Quiet() { await Task.Delay(200); var before=Directory.GetLastWriteTimeUtc(idle.Root); await Task.Delay(700); return Directory.GetLastWriteTimeUtc(idle.Root)==before; }
+            Check(await Quiet(),"background loop does not touch the DB while sync is off");
+            var idleTransport=Path.Combine(root,"idle-transport");
+            await idle.ConfigureSyncAsync(idleTransport,true); await idle.SetSyncEnabledAsync(true); await idlePeer.ConfigureSyncAsync(idleTransport); await idlePeer.SetSyncEnabledAsync(true);
+            var idleId=(await idle.ImportAsync(source)).AssetId!; var idleHash=(await idle.GetAsync(idleId))!.Sha256;
+            async Task<bool> Delivered(string name) { for(int wait=0; wait<80; wait++) { await idlePeer.SyncOnceAsync(); if((await idlePeer.QueryAsync(new())).Items.Any(x=>x.Sha256==idleHash && x.Name==name)) return true; await Task.Delay(35); } return false; }
+            Check(await Delivered(Path.GetFileName(source)),"background loop starts once sync is turned on");
+            await idle.SetSyncEnabledAsync(false); Check(await Quiet(),"background loop stops touching the DB after a pause");
+            await idle.UpdateAsync([idleId],"rename","再開後の名前"); await idle.SetSyncEnabledAsync(true);
+            Check(await Delivered("再開後の名前"),"background loop resumes after a pause");
+        }
         await e.ImportAsync(source, null, true); await Tick(e); await Tick(f);
         Check((await f.GetAsync(fid))!.InternetOrigin && (!OperatingSystem.IsWindows() || File.Exists(f.OriginalPath((await f.GetAsync(fid))!)+":Zone.Identifier")), "internet origin protection never weakens");
         var ef=await e.AddCategoryAsync("folder","同名"); var ff=await f.AddCategoryAsync("folder","同名");

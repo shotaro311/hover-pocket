@@ -14,7 +14,7 @@ public sealed class AssetSyncRunner : IAsyncDisposable
             {
                 do
                 {
-                    try { await store.SyncOnceAsync(_stop.Token, onlyWhenEnabled: true).ConfigureAwait(false); }
+                    try { await store.SyncPassAsync(_stop.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException) when (_stop.IsCancellationRequested) { break; }
                     catch (Exception ex) when (ex is InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
                     { System.Diagnostics.Trace.WriteLine("Asset sync paused: " + ex.GetType().Name); }

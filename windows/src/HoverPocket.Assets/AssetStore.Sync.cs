@@ -6,6 +6,8 @@ namespace HoverPocket.Assets;
 public sealed partial class AssetStore
 {
     private string? _syncError;
+    // True only while sync_meta is known to say "off". Set under _writer; writer.lock keeps other processes out of this DB.
+    private volatile bool _syncKnownOff;
     private static void SyncSchema(SqliteConnection db)
     {
         using var resource = typeof(AssetStore).Assembly.GetManifestResourceStream("AssetLibrary.002-sync.sql")!;
@@ -17,7 +19,17 @@ public sealed partial class AssetStore
     private async Task<T> SyncLocked<T>(Func<SqliteConnection, Task<T>> action, CancellationToken token = default)
     {
         await Ready; Writable(); await _writer.WaitAsync(token);
-        try { return await Task.Run(async () => { using var db = Open(); SyncSchema(db); return await action(db); }, token); }
+        _syncKnownOff = false; // The action may change it, and may fail after doing so.
+        try
+        {
+            return await Task.Run(async () =>
+            {
+                using var db = Open(); SyncSchema(db);
+                var result = await action(db);
+                _syncKnownOff = SyncMeta(db, "enabled") != "1";
+                return result;
+            }, token);
+        }
         finally { _writer.Release(); }
     }
     public Task<AssetSyncStatus> ConfigureSyncAsync(string transportPath, bool createGroup = false, CancellationToken token = default) => SyncLocked(db =>
@@ -190,6 +202,9 @@ public sealed partial class AssetStore
         }
         finally { if (changed) Changed?.Invoke(); }
     }, token);
+    /// <summary>One pass of the resident loop. While sync is known to be off it does not open the DB.</summary>
+    internal Task SyncPassAsync(CancellationToken token) =>
+        _syncKnownOff ? Task.CompletedTask : SyncOnceAsync(token, onlyWhenEnabled: true);
     private static void AtomicSyncWrite(string path, byte[] bytes)
     {
         AssetSyncFormat.SafePath(path); Directory.CreateDirectory(Path.GetDirectoryName(path)!);
