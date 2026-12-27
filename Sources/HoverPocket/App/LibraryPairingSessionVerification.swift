@@ -25,7 +25,8 @@ enum LibraryPairingSessionVerification {
             }
             let before = state.snapshot()
             let helper = PairingSessionFake(mode: mode)
-            let controller = LibraryDevicePairingController(store: { local }, client: { _ in client }, helper: { helper.start($0); return helper }, transport: root.appendingPathComponent("unused"), deviceName: "Test Mac", timeout: .seconds(mode == "timeout" ? 0.15 : 5))
+            var syncStarts = 0
+            let controller = LibraryDevicePairingController(store: { local }, client: { _ in client }, helper: { helper.start($0); return helper }, transport: root.appendingPathComponent("unused"), deviceName: "Test Mac", timeout: .seconds(mode == "timeout" ? 0.15 : 5), didConfigureSync: { syncStarts += 1 })
             if mode == "cancel_applied" { helper.onApplied = { [weak controller] in controller?.cancel() } }
             controller.start(code: mode == "join" ? "1-12345678" : nil)
             // An invalid helper must never pass the host's approval gate.
@@ -44,6 +45,7 @@ enum LibraryPairingSessionVerification {
             try check(after.eagle == before.eagle && after.devices == before.devices, mode + "_unrelated_settings_preserved")
             if ["success", "join"].contains(mode) {
                 try check(controller.phase == .complete && status.enabled, mode + "_complete_after_readback")
+                try check(syncStarts == 1, mode + "_starts_sync_loop")
                 try check((after.folder["devices"] as? [[String: Any]])?.count == 2, mode + "_shared")
                 try check(helper.decisions == 1, mode + "_single_decision")
                 try await client.removePeer(PairingVerificationState.peer, folderID: "hoverpocket-test", directory: directory)

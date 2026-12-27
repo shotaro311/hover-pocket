@@ -9,7 +9,8 @@ final class LibraryDevicePairingController: ObservableObject {
         client: { try await LibrarySyncthingClient.discover(folder: $0) },
         helper: { try LibraryPairingHelperProcess(executable: Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/hoverpocket-pairing"), start: $0) },
         transport: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/HoverPocket/SyncTransport"),
-        deviceName: Host.current().localizedName ?? "Mac"
+        deviceName: Host.current().localizedName ?? "Mac",
+        didConfigureSync: { AssetLibrarySyncController.shared.start() }
     )
     @Published private(set) var phase = Phase.idle
     @Published private(set) var busy = false
@@ -28,6 +29,7 @@ final class LibraryDevicePairingController: ObservableObject {
     private let transport: URL
     private let deviceName: String
     private let timeout: Duration
+    private let didConfigureSync: () -> Void
     private var task: Task<Void, Never>?
     private var helper: (any LibraryPairingHelper)?
     private var cancelled = false
@@ -38,9 +40,11 @@ final class LibraryDevicePairingController: ObservableObject {
     init(store: @escaping () async throws -> AssetLibraryStore,
          client: @escaping (String?) async throws -> LibrarySyncthingClient,
          helper: @escaping ([String: String]) throws -> any LibraryPairingHelper,
-         transport: URL, deviceName: String, timeout: Duration = .seconds(300)) {
+         transport: URL, deviceName: String, timeout: Duration = .seconds(300),
+         didConfigureSync: @escaping () -> Void = {}) {
         getStore = store; getClient = client; makeHelper = helper
         self.transport = transport; self.deviceName = deviceName; self.timeout = timeout
+        self.didConfigureSync = didConfigureSync
     }
 
     func start(code joinCode: String? = nil) {
@@ -118,6 +122,7 @@ final class LibraryDevicePairingController: ObservableObject {
             deadline.cancel(); helper?.stop(); helper = nil
             code = ""; approvalID = nil; expiresAt = nil
             busy = false; task = nil; nextAttempt = Date().addingTimeInterval(3)
+            if configured { didConfigureSync() }
         }
         do {
             let local = try await getStore(); store = local
