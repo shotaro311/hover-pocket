@@ -13,19 +13,25 @@ final class AssetLibrarySyncController: ObservableObject {
         guard HoverPocketRuntimeEnvironment.shared.externalIntegrationsEnabled, loop == nil else { return }
         loop = Task { [weak self] in
             while !Task.isCancelled {
-                await self?.refresh()
+                let off = await self?.refresh() ?? true
+                if Task.isCancelled { return }
+                // Every path that turns sync on calls start() again, so nothing has to be polled while it is off.
+                if off { self?.loop = nil; return }
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
         }
     }
-    func refresh() async {
-        guard !busy else { return }; busy = true; defer { busy = false }
+    /// Returns true only when the library was read and sync is off; a skipped or failed read returns false.
+    @discardableResult
+    func refresh() async -> Bool {
+        guard !busy else { return false }; busy = true; defer { busy = false }
         do {
             let store = try await AssetLibraryRuntime.shared.store()
             status = try await store.syncOnce(); issue = nil
             message = !status.enabled ? "同期はオフです" : !status.conflicts.isEmpty ? "同じ素材に異なる変更があります" : status.pending > 0 ? "素材や変更記録の到着を待っています" : "届いた変更を反映しました"
             if status.applied > 0 { AssetLibraryRuntime.shared.notifyChange() }
-        } catch { issue = error.localizedDescription }
+            return !status.enabled
+        } catch { issue = error.localizedDescription; return false }
     }
     func chooseFolder(create: Bool) {
         let panel = NSOpenPanel(); panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.canCreateDirectories = create
