@@ -17,7 +17,12 @@ final class AssetDropOverlay: ObservableObject {
 
     func track(board: NSPasteboard, dragging: Bool, allowed: Bool) {
         if busy || (resultUntil.map { $0 > Date() } ?? false) { return }
-        guard dragging, allowed, AssetIncomingDrop.accepts(board) else { window?.orderOut(nil); expanded = false; return }
+        guard dragging, allowed, AssetIncomingDrop.accepts(board) else {
+            window?.orderOut(nil)
+            // Polled about eight times a second for as long as the app runs, and @Published notifies even when nothing changed.
+            if expanded { expanded = false }
+            return
+        }
         let target = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         guard let target else { return }
         if window == nil {
