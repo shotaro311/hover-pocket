@@ -183,7 +183,7 @@ internal sealed class ScreenRecorder : IDisposable
         _session.Dispose(); _pool.Dispose(); while (_frames.Reader.TryRead(out var frame)) frame.Dispose();
         _audio?.Dispose(); _device.Dispose();
         if (_source is not null) { _source.SampleRequested -= OnSampleRequested; _source.Starting -= OnStarting; _source = null; }
-        _scratchPixels = null; _lastFrame = null;
+        _scratchPixels = null; _lastFrame = null; _framePool.Close();
     }
 }
 
@@ -194,8 +194,11 @@ internal sealed class ScreenRecorder : IDisposable
 internal sealed class RecordingFramePool(int size)
 {
     private readonly System.Collections.Concurrent.ConcurrentBag<byte[]> _spare = [];
+    private volatile bool _closed;
     internal RecordingFrame Rent() => new(this, _spare.TryTake(out var pixels) ? pixels : new byte[size]);
-    internal void Return(byte[] pixels) => _spare.Add(pixels);
+    internal void Return(byte[] pixels) { _spare.Add(pixels); if (_closed) _spare.Clear(); }
+    /// <summary>Lets go of the spare buffers; the encoder may still return its last ones after this.</summary>
+    internal void Close() { _closed = true; _spare.Clear(); }
 }
 
 /// <summary>One frame, held by the recorder while it is the latest and by every sample the encoder still reads.</summary>

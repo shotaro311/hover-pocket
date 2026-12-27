@@ -72,6 +72,9 @@ internal sealed class CaptureDestinationVerifier
         first.Release();
         var fourth = pool.Rent();
         if (!ReferenceEquals(first.Pixels, fourth.Pixels)) _failures.Add("recording frame not reused after its last sample");
+        second.Release(); pool.Close(); third.Release(); // One buffer is spare when the recording ends, one comes back later.
+        var afterClose = pool.Rent();
+        if (ReferenceEquals(second.Pixels, afterClose.Pixels) || ReferenceEquals(third.Pixels, afterClose.Pixels)) _failures.Add("recording buffers kept after the recording ended");
         // A reused buffer holds an older frame, so scaling must overwrite every byte of it.
         var stale = Enumerable.Repeat((byte)0x7A, 16).ToArray();
         var source = Enumerable.Range(0, 64).Select(value => (byte)value).ToArray();
