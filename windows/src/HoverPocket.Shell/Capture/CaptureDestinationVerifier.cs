@@ -22,6 +22,7 @@ internal sealed class CaptureDestinationVerifier
         try
         {
             VerifyProviderRegistration();
+            VerifyRecordingFrameReuse();
             VerifyLegacyAndPersistence(root);
             VerifyDefaultFolderResolution();
             await VerifyFolderPendingImportAndDuplicatesAsync(root);
@@ -50,12 +51,32 @@ internal sealed class CaptureDestinationVerifier
 
         if (_failures.Count == 0)
         {
-            VerifyConsole.WriteLine("PASS capture-destination: registry, legacy JSON, window merge, defaults, folder move, duplicates, partial pending cleanup, missing-folder retry, screenshot pending retry, unwritable-folder retry");
+            VerifyConsole.WriteLine("PASS capture-destination: registry, recording frame reuse, legacy JSON, window merge, defaults, folder move, duplicates, partial pending cleanup, missing-folder retry, screenshot pending retry, unwritable-folder retry");
             return 0;
         }
 
         VerifyConsole.WriteLine($"FAIL capture-destination: {string.Join("; ", _failures)}");
         return 1;
+    }
+
+    private void VerifyRecordingFrameReuse()
+    {
+        var pool = new RecordingFramePool(16);
+        var first = pool.Rent(); first.Hold(); first.Hold(); // Sent twice: the screen did not change.
+        first.Release(); // A newer frame replaces it while the encoder still reads both samples.
+        var second = pool.Rent();
+        if (ReferenceEquals(first.Pixels, second.Pixels)) _failures.Add("recording frame reused while two samples still read it");
+        first.Release();
+        var third = pool.Rent();
+        if (ReferenceEquals(first.Pixels, third.Pixels)) _failures.Add("recording frame reused while one sample still reads it");
+        first.Release();
+        var fourth = pool.Rent();
+        if (!ReferenceEquals(first.Pixels, fourth.Pixels)) _failures.Add("recording frame not reused after its last sample");
+        // A reused buffer holds an older frame, so scaling must overwrite every byte of it.
+        var stale = Enumerable.Repeat((byte)0x7A, 16).ToArray();
+        var source = Enumerable.Range(0, 64).Select(value => (byte)value).ToArray();
+        var fresh = ScreenRecorder.ScalePixels(source, 4, new(1, 1, 2, 2), 2, 2);
+        if (!ReferenceEquals(ScreenRecorder.ScalePixels(source, 4, new(1, 1, 2, 2), 2, 2, stale), stale) || !stale.SequenceEqual(fresh)) _failures.Add("scaling into a reused recording frame left old pixels");
     }
 
     private void VerifyProviderRegistration()
