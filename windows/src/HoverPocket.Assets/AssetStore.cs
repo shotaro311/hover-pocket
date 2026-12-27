@@ -32,6 +32,7 @@ public sealed partial class AssetStore : IDisposable
     }
     private void Initialize()
     {
+        _syncKnownOff = false; // Also runs after the DB file was replaced by a restore.
         try { InitializeCore(); }
         catch (SqliteException) { RecoveryWarning = "ライブラリのDBを読み取れません。原本と破損したDBは保護されています。「DBの復旧」からスナップショットを選んでください。"; }
     }
