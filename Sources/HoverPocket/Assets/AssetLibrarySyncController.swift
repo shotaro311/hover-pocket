@@ -9,14 +9,19 @@ final class AssetLibrarySyncController: ObservableObject {
     @Published private(set) var busy = false
     @Published private(set) var issue: String?
     private var loop: Task<Void, Never>?
+    private var startRequested = false
     func start() {
-        guard HoverPocketRuntimeEnvironment.shared.externalIntegrationsEnabled, loop == nil else { return }
+        guard HoverPocketRuntimeEnvironment.shared.externalIntegrationsEnabled else { return }
+        startRequested = true
+        guard loop == nil else { return }
         loop = Task { [weak self] in
             while !Task.isCancelled {
+                self?.startRequested = false
                 let off = await self?.refresh() ?? true
                 if Task.isCancelled { return }
                 // Every path that turns sync on calls start() again, so nothing has to be polled while it is off.
-                if off { self?.loop = nil; return }
+                // A start() during the read above may mean the answer is already out of date: read once more.
+                if off, self?.startRequested != true { self?.loop = nil; return }
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
             }
         }
