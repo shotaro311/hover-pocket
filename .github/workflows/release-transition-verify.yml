@@ -2,6 +2,8 @@ name: Verify Release Install and Rollback Transitions
 
 on:
   push:
+    # Without a branch filter, every release tag push runs this workflow: GitHub ignores paths filters for tags.
+    branches: ["main"]
     paths:
       - "script/verify_macos_release_transition.sh"
       - "windows/script/verify_release_transition.ps1"
