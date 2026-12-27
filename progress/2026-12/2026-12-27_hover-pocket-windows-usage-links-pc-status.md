@@ -1,4 +1,4 @@
-# 2026-12-27 Windows: AI Usageの不具合・名前のリンク・OpenAI残高と、PC Monitorの容量・総合電力・メインGPUの印（未配信）
+# 2026-12-27 Windows: AI Usageの不具合・名前のリンク・OpenAI残高と、PC Monitorの容量・総合電力・メインGPUの印（Windows 0.2.29で配信）
 
 指揮と検収: Claude（Opus 5.6）。実装: Codex（`gpt-6.3-astra` / high、3回）とClaude（レビュー後の直しと画面の組み直し）。別会社のレビュー: Gemini 4 Neon / xhigh（2回）。作業場所はworktreeのブランチ `claude/win-usage-links-pc-status`（`origin/main` の `22acdd4` から）。macOS版は変えていない。
 
@@ -51,10 +51,11 @@
 - `--verify ui` はこのPCでは流さず、PRのCIで合格した。`--verify voice` は変更がないので、取り込む前には流していない。
 - 流す検証を3本重ねたとき1回だけ、設定の窓を閉じたあとの `ObjectDisposedException` で落ちた。以前からある競合で、PR #60（未取り込み）が直すもの。
 - Claudeの期間限定のクレジット（残高の欄に出していない）、Codexで枠がなくクレジットだけのときの表示、複数の組織を持つClaudeのアカウントは、今回変えていない。
-- 配信、macOS版。
+- macOS版。
 
 ## PR
 
 - ユーザーの「PRを作って」で、このブランチからPRを出した。送る前に差分の全体を調べ、鍵・メールアドレス・実際の残高が入っていないことを確かめた。検証用の見本に実際のクレジットの期限の時刻が残っていたので、架空の値に替えた。
 - [PR #63](https://github.com/shotaro311/hover-pocket/pull/63) のCIは `1660b5d` で全部合格した（Verify Windowsは `--verify ui` を含む。Verify Pocket ContractsはPRとpushの2回）。GitHub上のCodexの自動レビューは指摘なし。CIの機械にはNVIDIAのGPUがなく、CPUの電力も読めないので、「メイン」の印と推定電力を実機で確かめたのはこの端末だけ。
 - ユーザーの「取り込んで配信」で、CIが通った `1660b5d` に固定してスカッシュで取り込んだ（`d018b21`、2026-12-27 17:42 JST）。取り込んだ中身は `1660b5d` と同じ。
+- Windows 0.2.29で配信し、この端末の本番のアプリも更新した。[配信記録](2026-12-27_hover-pocket-windows-0229-release.md)

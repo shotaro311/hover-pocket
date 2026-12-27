@@ -2,14 +2,19 @@
 project_slug: hover-menu-preview
 updated: 2026-12-27
 updated_by: claude
-status: production-macos-0.2.22; production-windows-0.2.28
+status: production-macos-0.2.22; production-windows-0.2.29
 ---
 
-## 2026-12-27 Windows: AI Usageの不具合・名前のリンク・OpenAI残高と、PC Monitorの容量・総合電力・メインGPUの印（未配信）
+## 2026-12-27 Windows 0.2.29 配信
+
+- ユーザーの「取り込んで配信」で、PR #63（下の項目）を入れた [Windows 0.2.29 公開ベータ](https://github.com/shotaro311/hover-pocket/releases/tag/win-v0.2.29) を、版を上げた `1ef9436` から `--latest=false` で公開した（17:53）。mainのCI（`--verify ui` を含む）は1回目で合格、公開する版そのもので、マウスを動かさない `--verify` の9種が合格、公開後の読み直しは99項目合格。GitHubのLatestとmacOSのappcastは変わっていない。公式ページ（GitHub Pagesと公式2ドメイン）とREADMEのダウンロード先も0.2.29に替えた。
+- ユーザーの「公開できたら、このPCのアプリも更新して」で、この端末の本番のアプリを0.2.28から0.2.29へ更新した（17:54）。利用データと0.2.28を退避し、更新後に設定・サインイン情報・付箋・素材ライブラリが変わっていないことと、インストール先が完全版と一致することを確かめた。残り: 本番のアプリでのOpenAI APIのサインイン（本人）、次の版で直す軽い候補5件、設定の窓の競合の修正（PR #60）。[配信記録と復旧方法](2026-12/2026-12-27_hover-pocket-windows-0229-release.md)
+
+## 2026-12-27 Windows: AI Usageの不具合・名前のリンク・OpenAI残高と、PC Monitorの容量・総合電力・メインGPUの印（Windows 0.2.29で配信）
 
 - ユーザーの依頼で、AI Usageの表示の不具合（Claude APIの期限が公式画面より約2日遅い、Geminiが誤って「未サインイン」になる、リセット後も古い割合が残る、など）を直し、AI名を押すとアプリ（Geminiはウェブ版、残高は確認ページ）が開くようにし、OpenAI APIのクレジット残高を足した。PC Monitorには、ドライブごとの空き容量、PC全体の消費電力の推定（実測と推定を分けて表示）、メインディスプレイに出力しているGPUの印を足した。仕様は[要件](../docs/requirement/windows-usage-links-pc-status-20261227.md)。macOS版は変えていない。
 - 作業用worktree（ブランチ `claude/win-usage-links-pc-status`）で、ビルドの警告0、画面を動かさない `--verify` の11種（ai-usageは394項目）が合格し、サインイン済みの6サービスの実データも読めた。Gemini 4 Neonのレビューは2回とも重大なしで、要修正はすべて直した（2回目のあとの直しは見せ直していない）。
-- PR #63 のCIは `--verify ui` を含めて合格し、ユーザーの「取り込んで配信」でスカッシュで取り込んだ（`d018b21`）。OpenAIの残高は、ユーザーのサインインのあと、請求画面の残高・期限と一致した。残り: OpenAIのログインの期限（10日）が切れたあとの自動の更新、Museのサインイン、リンク先アプリの実際のクリック、推定電力とコンセントの実測の照合、配信。[作業記録](2026-12/2026-12-27_hover-pocket-windows-usage-links-pc-status.md)
+- PR #63 のCIは `--verify ui` を含めて合格し、ユーザーの「取り込んで配信」でスカッシュで取り込んだ（`d018b21`）。OpenAIの残高は、ユーザーのサインインのあと、請求画面の残高・期限と一致した。残り: OpenAIのログインの期限（10日）が切れたあとの自動の更新、Museのサインイン、リンク先アプリの実際のクリック、推定電力とコンセントの実測の照合。Windows 0.2.29で配信した。[作業記録](2026-12/2026-12-27_hover-pocket-windows-usage-links-pc-status.md)
 
 ## 2026-12-21 Windows 0.2.28 配信
 
