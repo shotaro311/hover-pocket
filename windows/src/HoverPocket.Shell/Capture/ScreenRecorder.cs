@@ -27,7 +27,9 @@ internal sealed class ScreenRecorder : IDisposable
     private MediaStreamSource? _source;
     private long _videoCount, _audioCount;
     private bool _disposed;
-    private byte[]? _lastPixels, _scratchPixels;
+    private byte[]? _scratchPixels;
+    private RecordingFrame? _lastFrame;
+    private readonly RecordingFramePool _framePool;
     private readonly int _width, _height;
     private readonly int _inputWidth, _inputHeight;
     private readonly System.Windows.Int32Rect _crop;
@@ -47,6 +49,7 @@ internal sealed class ScreenRecorder : IDisposable
         if (_crop.X < 0 || _crop.Y < 0 || _crop.Width < 2 || _crop.Height < 2 || _crop.X + _crop.Width > _inputWidth || _crop.Y + _crop.Height > _inputHeight) { _device.Dispose(); throw new ArgumentException("収録範囲が画面の外です。"); }
         var scale = Math.Min(1, Math.Min(1920.0 / _crop.Width, 1080.0 / _crop.Height));
         _width = Math.Max(2, ((int)(_crop.Width * scale) / 2) * 2); _height = Math.Max(2, ((int)(_crop.Height * scale) / 2) * 2);
+        _framePool = new(_width * _height * 4);
         try
         {
             _pool = Direct3D11CaptureFramePool.CreateFreeThreaded(_device, DirectXPixelFormat.B8G8R8A8UIntNormalized, 3, item.Size);
@@ -138,7 +141,7 @@ internal sealed class ScreenRecorder : IDisposable
                     var timestamp = TimeSpan.FromSeconds(Interlocked.Read(ref _videoCount) / 30.0);
                     var delay = timestamp - _clock.Elapsed; if (delay > TimeSpan.Zero) await Task.Delay(delay, _stop.Token);
                     Direct3D11CaptureFrame? frame;
-                    if (_lastPixels is null) frame = await _frames.Reader.ReadAsync(_stop.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+                    if (_lastFrame is null) frame = await _frames.Reader.ReadAsync(_stop.Token).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
                     else _frames.Reader.TryRead(out frame);
                     if (frame is not null)
                     {
@@ -146,12 +149,16 @@ internal sealed class ScreenRecorder : IDisposable
                         {
                             var size = checked(bitmap.PixelWidth * bitmap.PixelHeight * 4);
                             if (_scratchPixels is null || _scratchPixels.Length != size) _scratchPixels = new byte[size];
-                            bitmap.CopyToBuffer(_scratchPixels.AsBuffer()); _lastPixels = ScalePixels(_scratchPixels, bitmap.PixelWidth, _crop, _width, _height);
+                            bitmap.CopyToBuffer(_scratchPixels.AsBuffer());
+                            var next = _framePool.Rent(); ScalePixels(_scratchPixels, bitmap.PixelWidth, _crop, _width, _height, next.Pixels);
+                            _lastFrame?.Release(); _lastFrame = next;
                         }
                     }
                     // The immutable CPU snapshot releases the capture pool immediately. Repeating
                     // it on the media clock preserves still screens and silent intervals at 30fps.
-                    var sample = MediaStreamSample.CreateFromBuffer(_lastPixels!.AsBuffer(), timestamp); sample.Duration = TimeSpan.FromSeconds(1.0 / 30);
+                    var sent = _lastFrame!; sent.Hold();
+                    var sample = MediaStreamSample.CreateFromBuffer(sent.Pixels.AsBuffer(), timestamp); sample.Duration = TimeSpan.FromSeconds(1.0 / 30);
+                    sample.Processed += (_, _) => sent.Release(); // Raised once the encoder no longer reads the buffer.
                     args.Request.Sample = sample; Interlocked.Increment(ref _videoCount);
                 }
             }
@@ -162,9 +169,9 @@ internal sealed class ScreenRecorder : IDisposable
         finally { deferral.Complete(); }
     }
     public void Stop(string? reason = null) { if (reason is not null) StopReason ??= reason; _stop.Cancel(); _frames.Writer.TryComplete(); }
-    internal static byte[] ScalePixels(byte[] source, int strideWidth, System.Windows.Int32Rect crop, int width, int height)
+    internal static byte[] ScalePixels(byte[] source, int strideWidth, System.Windows.Int32Rect crop, int width, int height, byte[]? output = null)
     {
-        var output = new byte[width * height * 4];
+        output ??= new byte[width * height * 4];
         var pixels = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(source.AsSpan()); var target = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(output.AsSpan());
         for (var y = 0; y < height; y++) { var row = (crop.Y + y * crop.Height / height) * strideWidth + crop.X; for (var x = 0; x < width; x++) target[y * width + x] = pixels[row + x * crop.Width / width] | 0xFF000000; }
         return output;
@@ -176,6 +183,29 @@ internal sealed class ScreenRecorder : IDisposable
         _session.Dispose(); _pool.Dispose(); while (_frames.Reader.TryRead(out var frame)) frame.Dispose();
         _audio?.Dispose(); _device.Dispose();
         if (_source is not null) { _source.SampleRequested -= OnSampleRequested; _source.Starting -= OnStarting; _source = null; }
-        _scratchPixels = null; _lastPixels = null;
+        _scratchPixels = null; _lastFrame = null; _framePool.Close();
     }
+}
+
+/// <summary>
+/// Pixel buffers of one recording. A 1080p frame is 8 MB, thirty a second, on the large object heap, so a new array per
+/// frame reaches gigabytes before a full collection runs, and the last ones stay in memory after the recording ends.
+/// </summary>
+internal sealed class RecordingFramePool(int size)
+{
+    private readonly System.Collections.Concurrent.ConcurrentBag<byte[]> _spare = [];
+    private volatile bool _closed;
+    internal RecordingFrame Rent() => new(this, _spare.TryTake(out var pixels) ? pixels : new byte[size]);
+    internal void Return(byte[] pixels) { _spare.Add(pixels); if (_closed) _spare.Clear(); }
+    /// <summary>Lets go of the spare buffers; the encoder may still return its last ones after this.</summary>
+    internal void Close() { _closed = true; _spare.Clear(); }
+}
+
+/// <summary>One frame, held by the recorder while it is the latest and by every sample the encoder still reads.</summary>
+internal sealed class RecordingFrame(RecordingFramePool pool, byte[] pixels)
+{
+    private int _holders = 1;
+    internal byte[] Pixels => pixels;
+    internal void Hold() => Interlocked.Increment(ref _holders);
+    internal void Release() { if (Interlocked.Decrement(ref _holders) == 0) pool.Return(pixels); }
 }
