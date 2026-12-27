@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Windows.Interop;
 using Microsoft.Web.WebView2.Core;
@@ -11,7 +12,8 @@ internal sealed record AiUsageFetchResponse(int Status, string Type, string Url,
 /// sign-in has its own WebView2 profile, so signing out of one never touches another; Colab reads with
 /// Gemini's Google profile, so those two are signed in and out together. The view has no
 /// bridge, no host objects and no popups; top-level navigation is limited to the one origin it was sent
-/// to, and every request is a same-origin fetch whose body is read with a size cap.
+/// to, except during Gemini's passive login. FetchAsync stays same-origin. The OpenAI billing script
+/// makes its own fixed CORS requests and returns only projected numbers, flags and errors.
 /// </summary>
 internal sealed class AiUsageWebSession : IAsyncDisposable
 {
@@ -19,11 +21,13 @@ internal sealed class AiUsageWebSession : IAsyncDisposable
     private const int WsExToolWindow = 0x00000080;
     private const int WsExNoActivate = 0x08000000;
 
+    internal static readonly TimeSpan CreationTimeout = TimeSpan.FromSeconds(30);
     private static readonly Dictionary<string, Task<CoreWebView2Environment>> Environments = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly HwndSource _host;
     private readonly CoreWebView2Controller _controller;
     private string? _allowedOrigin;
+    private string? _transitOrigin;
     private bool _disposed;
 
     private AiUsageWebSession(HwndSource host, CoreWebView2Controller controller)
@@ -32,7 +36,8 @@ internal sealed class AiUsageWebSession : IAsyncDisposable
         _controller = controller;
         controller.CoreWebView2.NavigationStarting += (_, args) =>
         {
-            if (_allowedOrigin is null || OriginOf(args.Uri) != _allowedOrigin) args.Cancel = true;
+            var origin = OriginOf(args.Uri);
+            if (origin is null || (origin != _allowedOrigin && origin != _transitOrigin)) args.Cancel = true;
         };
         controller.CoreWebView2.NewWindowRequested += (_, args) => args.Handled = true;
     }
@@ -40,7 +45,11 @@ internal sealed class AiUsageWebSession : IAsyncDisposable
     public CoreWebView2 CoreWebView2 => _controller.CoreWebView2;
 
     /// <summary>Shared by the hidden fetcher and the visible sign-in window so both see the same profiles.</summary>
-    public static Task<CoreWebView2Environment> GetEnvironmentAsync(string userDataFolder)
+    public static Task<CoreWebView2Environment> GetEnvironmentAsync(string userDataFolder) =>
+        GetEnvironmentAsync(userDataFolder, folder => CoreWebView2Environment.CreateAsync(null, folder), CreationTimeout);
+
+    internal static Task<CoreWebView2Environment> GetEnvironmentAsync(string userDataFolder,
+        Func<string, Task<CoreWebView2Environment>> create, TimeSpan timeout)
     {
         var folder = Path.GetFullPath(userDataFolder);
         lock (Environments)
@@ -48,7 +57,8 @@ internal sealed class AiUsageWebSession : IAsyncDisposable
             if (!Environments.TryGetValue(folder, out var environment) || environment.IsFaulted || environment.IsCanceled)
             {
                 Directory.CreateDirectory(folder);
-                environment = CoreWebView2Environment.CreateAsync(null, folder);
+                // Cache the bounded task so a hung creation becomes retryable for every caller.
+                environment = create(folder).WaitAsync(timeout);
                 Environments[folder] = environment;
             }
             return environment;
@@ -66,6 +76,7 @@ internal sealed class AiUsageWebSession : IAsyncDisposable
     /// <summary>Must be called on a WPF dispatcher thread.</summary>
     public static async Task<AiUsageWebSession> CreateAsync(string userDataFolder, string service)
     {
+        var started = Stopwatch.GetTimestamp();
         var environment = await GetEnvironmentAsync(userDataFolder);
         var host = new HwndSource(new HwndSourceParameters("HoverPocketAiUsage")
         {
@@ -76,9 +87,13 @@ internal sealed class AiUsageWebSession : IAsyncDisposable
             WindowStyle = WsPopup,
             ExtendedWindowStyle = WsExToolWindow | WsExNoActivate
         });
+        CoreWebView2Controller? controller = null;
         try
         {
-            var controller = await environment.CreateCoreWebView2ControllerAsync(host.Handle, ProfileOptions(environment, service));
+            var remaining = CreationTimeout - Stopwatch.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero) throw new TimeoutException();
+            var pending = environment.CreateCoreWebView2ControllerAsync(host.Handle, ProfileOptions(environment, service));
+            controller = await WaitForControllerAsync(pending, remaining, value => value.Close());
             controller.IsVisible = false;
             var settings = controller.CoreWebView2.Settings;
             settings.AreDevToolsEnabled = false;
@@ -94,29 +109,87 @@ internal sealed class AiUsageWebSession : IAsyncDisposable
         }
         catch
         {
-            host.Dispose();
+            try { controller?.Close(); }
+            finally { host.Dispose(); }
             throw;
         }
     }
 
-    /// <summary>Opens <paramref name="uri"/> and confirms the document now belongs to exactly that origin.</summary>
-    public async Task NavigateAsync(Uri uri, TimeSpan timeout, CancellationToken cancellationToken)
+    internal static async Task<T> WaitForControllerAsync<T>(Task<T> pending, TimeSpan timeout, Action<T> close)
     {
-        _allowedOrigin = OriginOf(uri.AbsoluteUri);
-        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        void OnCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args) => completed.TrySetResult();
-        CoreWebView2.NavigationCompleted += OnCompleted;
+        try { return await pending.WaitAsync(timeout); }
+        catch (TimeoutException)
+        {
+            // The WebView2 factory cannot be cancelled. Close a late result on the creating dispatcher.
+            _ = CloseLateAsync();
+            throw;
+        }
+
+        async Task CloseLateAsync()
+        {
+            try { close(await pending); }
+            catch (Exception) { /* The parent HWND may already have been disposed. */ }
+        }
+    }
+
+    internal (bool Visible, System.Drawing.Rectangle Bounds) RenderingForVerify => (_controller.IsVisible, _controller.Bounds);
+
+    /// <summary>Allow a page to render without showing or activating its off-screen host.</summary>
+    internal async Task<string> WithOffscreenRenderingAsync(Func<Task<string>> read)
+    {
+        var visible = _controller.IsVisible;
+        var bounds = _controller.Bounds;
         try
         {
-            CoreWebView2.Navigate(uri.AbsoluteUri);
-            await completed.Task.WaitAsync(timeout, cancellationToken);
+            _controller.Bounds = new System.Drawing.Rectangle(0, 0, 1300, 1600);
+            _controller.IsVisible = true;
+            return await read();
         }
         finally
         {
+            try { _controller.IsVisible = visible; }
+            finally { _controller.Bounds = bounds; }
+        }
+    }
+
+    /// <summary>Returns the final origin. A passive sign-in may transit one extra HTTPS origin only during this call.</summary>
+    public async Task<string> NavigateAsync(Uri uri, TimeSpan timeout, CancellationToken cancellationToken, Uri? transit = null)
+    {
+        _allowedOrigin = OriginOf(uri.AbsoluteUri) ?? throw new ArgumentException("HTTPS required", nameof(uri));
+        var completed = new TaskCompletionSource<(bool Loaded, int Status)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ulong? current = null;
+        // A page may start another navigation while it loads. A refused one must not end this wait, and an
+        // allowed one replaces it. Redirects keep the id, so a redirect to a third origin still fails.
+        void OnStarting(object? sender, CoreWebView2NavigationStartingEventArgs args)
+        {
+            if (!args.Cancel) current = args.NavigationId;
+        }
+        // Even an HTTP error such as a missing robots.txt can provide the required same-origin document.
+        void OnCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs args)
+        {
+            if (args.NavigationId == current)
+                completed.TrySetResult((args.IsSuccess || (args.HttpStatusCode != 0
+                    && args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled), args.HttpStatusCode));
+        }
+        CoreWebView2.NavigationStarting += OnStarting;
+        CoreWebView2.NavigationCompleted += OnCompleted;
+        try
+        {
+            _transitOrigin = transit is null ? null : OriginOf(transit.AbsoluteUri);
+            CoreWebView2.Navigate(uri.AbsoluteUri);
+            var (loaded, status) = await completed.Task.WaitAsync(timeout, cancellationToken);
+            var final = OriginOf(CoreWebView2.Source);
+            // An error page of the sign-in site does not mean the user is signed out.
+            if (!loaded || final is null || (final != _allowedOrigin && (final != _transitOrigin || status >= 400)))
+                throw new AiUsageFetchException(AiUsageErrorCodes.Network);
+            return final;
+        }
+        finally
+        {
+            _transitOrigin = null;
+            CoreWebView2.NavigationStarting -= OnStarting;
             CoreWebView2.NavigationCompleted -= OnCompleted;
         }
-        if (OriginOf(CoreWebView2.Source) != _allowedOrigin)
-            throw new AiUsageFetchException(AiUsageErrorCodes.Network);
     }
 
     /// <summary>

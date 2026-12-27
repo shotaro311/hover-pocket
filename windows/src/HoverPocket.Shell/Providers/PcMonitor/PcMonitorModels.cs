@@ -6,7 +6,9 @@ internal sealed record PcMonitorSample(
     PcMonitorCpuSample Cpu,
     PcMonitorMemorySample? Memory,
     IReadOnlyList<PcMonitorGpuSample> Gpus,
-    bool GpuAvailable)
+    bool GpuAvailable,
+    IReadOnlyList<PcMonitorDriveSample> Drives,
+    PcMonitorSystemPowerSample? SystemPower)
 {
     public bool PanelOpen { get; init; } = true;
 }
@@ -25,4 +27,15 @@ internal sealed record PcMonitorGpuSample(
     double? PowerWatts,
     double? PowerLimitWatts,
     ulong? MemoryUsedBytes,
-    ulong? MemoryTotalBytes);
+    ulong? MemoryTotalBytes,
+    bool DrivesMainDisplay);
+
+internal sealed record PcMonitorDriveSample(
+    string Name,
+    string? Label,
+    long TotalBytes,
+    long FreeBytes);
+
+internal sealed record PcMonitorSystemPowerSample(
+    double TotalWatts,
+    double MeasuredWatts);

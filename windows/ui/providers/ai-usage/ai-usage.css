@@ -125,7 +125,21 @@
   overflow-wrap: anywhere;
 }
 .hp-usage-table .hp-usage-service-name { flex-direction: column; align-items: flex-start; }
-.hp-usage-old { color: #f5c35b; font-size: calc(11px * var(--hp-text-scale)); font-weight: 400; }
+.hp-usage-link {
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.hp-usage-link:is(:hover, :focus-visible) { text-decoration: underline; }
+.hp-usage-old { color: #f5c35b; font-size: calc(11px * var(--hp-text-scale)); font-weight: 400; word-break: keep-all; }
+.hp-usage-save-error { flex: none; }
 
 .hp-usage-handle {
   display: inline-grid;
@@ -303,7 +317,7 @@
 }
 .hp-usage-reason-row .hp-usage-error, .hp-usage-card .hp-usage-error {
   line-height: 1.35;
-  max-height: 2lh;
+  overflow: visible;
   overflow-wrap: anywhere;
   text-overflow: clip;
   white-space: normal;

@@ -15,14 +15,47 @@ export function aiUsageBalanceName(service, english) {
   return service.name;
 }
 
+function suggestsSignIn(service) {
+  return service.errorCode === "unavailable" && (service.id === "codex" || service.id === "openai-api");
+}
+
+export function aiUsageErrorText(service, services, english) {
+  const tx = (ja, en) => english ? en : ja;
+  const shared = services.find(item => item.id === service.sharedWith)?.name;
+  switch (service.errorCode) {
+    case "codexMissing": return tx("Codexが見つかりません。Codexアプリを入れると表示できます。", "Codex was not found. Install the Codex app to show it.");
+    case "changed": return tx("使用状況の応答を読み取れませんでした（サービス側の変更の可能性があります）。", "Could not read the usage response (the service may have changed).");
+    case "timeout": return tx("時間内に応答がありませんでした。", "The service did not respond in time.");
+    case "aged": return tx("5分以上前の値です。更新ボタンで読み直せます。", "This reading is over 5 minutes old. Press refresh to renew it.");
+    case "blocked": return shared
+      ? tx(`確認画面で止まりました。設定の${shared}のサインイン画面を開き直してください。`, `Stopped at a verification page. Reopen the ${shared} sign-in window in Settings.`)
+      : tx("確認画面で止まりました。設定のサインイン画面を開き直してください。", "Stopped at a verification page. Open the sign-in window in Settings again.");
+    case "unavailable": {
+      const message = tx("いまは取得できません。少し待って更新してください。", "Usage is unavailable right now. Try again later.");
+      if (!suggestsSignIn(service)) return message;
+      return message + (service.id === "codex"
+        ? tx("続くときは設定でChatGPTにログインし直してください。", " If this continues, sign in to ChatGPT again in Settings.")
+        : tx("続くときは設定でサインインし直してください。", " If this continues, sign in again in Settings."));
+    }
+    case "noAccess": return tx("このアカウントでは請求情報を見る権限がありません。", "This account cannot view billing.");
+    case "ambiguous": return tx("組織が複数あり、どれかを特定できません。", "Several organizations; cannot tell which one.");
+    case "peerMissing": return tx("Gemini Peerを起動すると最新の値を取得できます。", "Start Gemini Peer to get the latest values.");
+    case "peerFailed": return tx("Gemini Peerが利用枠を読み直せませんでした。agyのログインとステータス表示の設定を確認してください。", "Gemini Peer could not re-read the limits. Check the agy sign-in and status line setup.");
+    case "stale": return tx("古い値です（読み直せていません）。少し待って更新してください。", "This reading is old and was not renewed. Try again shortly.");
+    case "noSnapshot": return tx("Gemini Peerにまだ利用枠の記録がありません。少し待って更新してください。", "Gemini Peer has no reading yet. Try again shortly.");
+    case "noValues": return tx("記録に利用枠の値がありませんでした。少し待って更新してください。", "The reading had no values. Try again shortly.");
+    default: return tx("接続できませんでした。", "Could not connect.");
+  }
+}
+
 export function aiUsageSectionServices(usage, orderKey, forPanel = false) {
   const byId = new Map((usage?.services ?? []).map((service) => [service.id, service]));
   return (usage?.[orderKey] ?? [...byId.keys()]).map((id) => byId.get(id)).filter((service) => {
     if (!service || (forPanel && !service.visible)) return false;
-    const balanceOnly = service.id === "claude-api" || service.id === "colab";
+    const balanceOnly = ["claude-api", "openai-api", "colab"].includes(service.id);
     if (orderKey === "balanceOrder") {
       return service.balances?.length || balanceOnly ||
-        (service.id === "codex" && (!forPanel || service.status !== "ok"));
+        (service.id === "codex" && (!forPanel || (!service.windows.length && service.status !== "ok")));
     }
     return !balanceOnly && (!forPanel || service.windows.length || service.status !== "ok");
   });
@@ -72,7 +105,12 @@ function columnFor(limit) {
   return "other";
 }
 
+function resetPassed(limit) {
+  return Date.parse(limit.resetsAt) <= Date.now();
+}
+
 function remaining(limit) {
+  if (resetPassed(limit)) return null;
   return limit.state !== "unreadable" && Number.isFinite(limit.usedPercent) && limit.usedPercent >= 0
     ? 100 - Math.min(100, limit.usedPercent) : null;
 }
@@ -120,6 +158,8 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
   let saving = false;
   let drag = null;
   let deferredPaint = false;
+  const pressed = new Set();
+  let releaseTimer = 0;
   let paintedExpired = "";
   let expiryTimer = 0;
   const timeFormat = new Intl.DateTimeFormat(english ? "en-US" : "ja-JP", {
@@ -127,7 +167,31 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
   });
   const columnEntries = (service, column) => service.windows.filter((limit) => columnFor(limit) === column);
   const isExpired = (service) => service.status === "ok" && Date.now() >= Date.parse(service.freshUntil);
-  const expiredIds = () => (usage?.services ?? []).filter((service) => service.visible && isExpired(service)).map((service) => service.id).join(",");
+  // A reset can change the sort order and an expiry can change the total, even without a new reading.
+  const expiredIds = () => [new Date(Date.now()).toDateString(), ...(usage?.services ?? []).filter(s => s.visible).map(s =>
+    [isExpired(s), s.windows.filter(resetPassed).length, s.balances?.filter(b => Date.parse(b.expiresAt) <= Date.now()).length].join(":")
+  )].join(",");
+
+  body.addEventListener("pointerdown", event => {
+    if (!drag) pressed.add(event.pointerId);
+  });
+  function release(event) {
+    if (event.type === "blur") {
+      pressed.clear();
+      finishDrag(false);
+    } else if (event.type === "pointerout" && event.relatedTarget) return;
+    else if (event.type === "pointermove" && event.buttons) return;
+    else if (!pressed.delete(event.pointerId)) return;
+    if (pressed.size || releaseTimer) return;
+    // Keep the original button connected through the click that follows pointerup.
+    releaseTimer = window.setTimeout(() => {
+      releaseTimer = 0;
+      if (deferredPaint && !saving) paint();
+    }, 0);
+  }
+  const releaseEvents = ["pointerup", "pointercancel", "lostpointercapture", "pointermove", "pointerout"];
+  for (const type of releaseEvents) window.addEventListener(type, release, true);
+  window.addEventListener("blur", release);
 
   const offChanged = on("aiUsage.changed", accept);
   const clock = window.setInterval(tick, 30_000);
@@ -174,7 +238,7 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
 
   function paint(failed = false) {
     if (disposed) return;
-    if (drag) {
+    if (drag || pressed.size || releaseTimer) {
       deferredPaint = true;
       return;
     }
@@ -188,24 +252,36 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
     if (Number.isFinite(next)) expiryTimer = window.setTimeout(() => paint(), Math.max(0, next - Date.now()) + 50);
 
     const services = (usage?.services ?? []).filter((service) => service.visible);
-    const withFreshness = (service) => isExpired(service) ? { ...service, status: "error", stale: true, errorCode: "stale" } : service;
+    const withFreshness = (service) => {
+      if (service.id === "antigravity" && service.refreshing)
+        return service.windows.length ? { ...service, stale: service.stale || isExpired(service), status: "ok" } : { ...service, status: "idle" };
+      return isExpired(service) ? { ...service, status: "error", stale: true, errorCode: "aged" } : service;
+    };
     const view = usage?.view === "meter" ? "meter" : "list";
     listMode.setAttribute("aria-pressed", String(view === "list"));
     meterMode.setAttribute("aria-pressed", String(view === "meter"));
     listMode.disabled = meterMode.disabled = !usage;
     const latest = services.filter((service) => service.status === "ok" && !isExpired(service))
       .map((service) => Date.parse(service.fetchedAt)).filter(Number.isFinite);
-    const unavailable = services.filter(service => service.status === "error" || isExpired(service));
-    updated.title = unavailable.map(service => service.name).join(" / ");
-    updated.replaceChildren();
-    if (services.some((service) => service.refreshing)) updated.textContent = tx("更新中…", "Updating…");
-    else if (unavailable.length) {
-      updated.textContent = tx(`${latest.length}件更新・${unavailable.length}件未取得`, `${latest.length} updated · ${unavailable.length} unavailable`);
-    }
-    else if (latest.length) {
+    const unavailable = services.filter(s => !s.refreshing && (s.status === "error" || isExpired(s)));
+    const signedOut = services.filter(s => s.status === "signedOut");
+    const notes = [];
+    const summary = [];
+    if (latest.length) {
       const time = timeFormat.format(Math.max(...latest));
-      updated.append(...numberText(tx(`${time} 更新`, `Updated ${time}`)));
+      summary.push(tx(`${time} 更新`, `Updated ${time}`));
     }
+    if (unavailable.length) {
+      summary.push(tx(`未取得${unavailable.length}`, `${unavailable.length} unavailable`));
+      notes.push(tx("未取得：", "Unavailable: ") + unavailable.map(s => s.name).join(" / "));
+    }
+    if (signedOut.length) {
+      summary.push(tx(`未サインイン${signedOut.length}`, `${signedOut.length} signed out`));
+      notes.push(tx("未サインイン：", "Signed out: ") + signedOut.map(s => s.name).join(" / "));
+    }
+    updated.title = notes.join("\n");
+    updated.replaceChildren(...numberText(services.some(s => s.refreshing)
+      ? tx("更新中…", "Updating…") : summary.join(tx("・", " · "))));
 
     const focused = body.contains(document.activeElement) ? document.activeElement.dataset.focus : null;
     const scrollTop = body.scrollTop;
@@ -343,10 +419,20 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
 
   function serviceName(service, balanceName) {
     const line = element("div", balanceName ? "hp-usage-balance-heading" : "hp-usage-service-name");
-    line.append(element("span", balanceName ? "hp-usage-balance-label" : "", balanceName ?? service.name));
+    const section = balanceName ? "balance" : "plan";
+    const link = button("hp-usage-link", balanceName ?? service.name, () => void openService(service.id, section));
+    if (balanceName) link.classList.add("hp-usage-balance-label");
+    link.dataset.focus = `open:${balanceName ? "balanceOrder" : "order"}:${service.id}`;
+    link.title = !balanceName ? tx(`${service.name}を開く`, `Open ${service.name}`)
+      : service.id === "codex" ? tx("Codex クレジットの確認ページを開く", "Open the Codex credits page")
+      : tx(`${service.name}の残高ページを開く`, `Open the ${service.name} balance page`);
+    link.setAttribute("aria-label", link.title);
+    line.append(link);
     const fetched = Date.parse(service.fetchedAt);
     if (service.stale && Number.isFinite(fetched)) {
-      const time = timeFormat.format(fetched);
+      const date = new Date(fetched);
+      const prefix = date.toDateString() === new Date(Date.now()).toDateString() ? "" : `${date.getMonth() + 1}/${date.getDate()} `;
+      const time = prefix + timeFormat.format(fetched);
       const stamp = element("span", "hp-usage-old");
       stamp.append(...numberText(tx(`${time} の値`, `As of ${time}`)));
       line.append(stamp);
@@ -354,34 +440,50 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
     return line;
   }
 
-  function reason(service) {
-    const keepsLast = service.stale && service.errorCode !== "stale" && service.errorCode !== "noValues";
-    const text = (keepsLast ? tx("前回の値を表示中。", "Showing the last reading. ") : "") + errorText(service.errorCode);
+  let openAttempt = 0;
+  async function openService(service, section) {
+    const attempt = ++openAttempt;
+    saveError.hidden = true;
+    try {
+      if ((await request("aiUsage.openService", { service, section }))?.opened) return;
+    } catch { /* Same feedback as a failed activation. */ }
+    if (disposed || attempt !== openAttempt) return;
+    saveError.textContent = tx("開けませんでした。", "Could not open it.");
+    saveError.hidden = false;
+  }
+
+  function reason(service, section = "order") {
+    const keepsLast = service.stale && !["aged", "stale", "noValues"].includes(service.errorCode);
+    const text = (keepsLast ? tx("前回の値を表示中。", "Showing the last reading. ") : "")
+      + aiUsageErrorText(service, usage.services, english);
     const node = element("p", "hp-usage-error", text);
     node.title = text;
+    if (service.errorCode === "blocked" || suggestsSignIn(service)) node.append(" ", settingsButton(service.id, section));
     return node;
   }
 
-  function serviceMessage(service, hasValues) {
+  function serviceMessage(service, hasValues, section = "order") {
     if (service.status === "signedOut") {
       const shared = usage.services.find((item) => item.id === service.sharedWith)?.name;
       const text = shared
         ? tx(`${shared}のサインインを使います。サインインしていません。`, `Uses the ${shared} sign-in, which is signed out.`)
         : tx("サインインしていません", "Not signed in");
       const node = element("div", "hp-usage-message");
-      node.append(element("span", "", text), settingsButton());
+      node.append(element("span", "", text), settingsButton(service.id, section));
       return node;
     }
     if (hasValues) return null;
-    if (service.status === "error") return service.stale ? null : reason(service);
+    if (service.status === "error") return service.stale ? null : reason(service, section);
     return element("p", "hp-usage-message", service.refreshing || service.status === "idle"
       ? tx("読み込み中…", "Loading…")
       : tx("表示できる枠がありません。", "No usage windows reported."));
   }
 
-  function settingsButton() {
-    return button("hp-usage-action", tx("設定を開く", "Open Settings"),
+  function settingsButton(id = "empty", section = "order") {
+    const action = button("hp-usage-action", tx("設定を開く", "Open Settings"),
       () => { void request("aiUsage.openSettings").catch(() => {}); });
+    action.dataset.focus = `settings:${section}:${id}`;
+    return action;
   }
 
   function reorderItems(parent) {
@@ -538,6 +640,11 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
     node.append(line);
     const value = remaining(limit);
     if (value === null) {
+      if (resetPassed(limit)) {
+        left.append(element("span", "hp-usage-placeholder", "—"));
+        line.append(resetLabel(limit));
+        return node;
+      }
       left.append(element("span", "hp-usage-unavailable", tx("取得できません", "Unavailable")));
       return node;
     }
@@ -617,7 +724,7 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
     center.append(number);
     const foot = element("div", "hp-usage-meter-foot");
     foot.append(label);
-    const reset = value === null ? null : resetLabel(limit);
+    const reset = value === null && !resetPassed(limit) ? null : resetLabel(limit);
     if (duration || reset?.textContent) {
       const detail = element("div", "hp-usage-meter-detail", duration);
       if (reset?.textContent) {
@@ -626,7 +733,8 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
       }
       foot.append(detail);
     }
-    node.title = value === null ? tx(`${name} 取得できません`, `${name} unavailable`) : name;
+    node.title = value !== null ? name : resetPassed(limit) ? tx(`${name} リセット済み`, `${name} reset`)
+      : tx(`${name} 取得できません`, `${name} unavailable`);
     node.append(svg, center, foot);
     node.setAttribute("role", "img");
     node.dataset.label = name;
@@ -669,6 +777,10 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
   function updateMeterName(node) {
     const { label, percent } = node.dataset;
     const reset = node.querySelector(".hp-usage-reset")?.textContent;
+    if (!percent && reset) {
+      node.setAttribute("aria-label", `${label} ${reset}`);
+      return;
+    }
     const value = percent ? tx(`残り${percent}`, `${percent} left`) : tx("取得できません", "Unavailable");
     const resetText = reset === tx("リセット済み", "Reset") ? reset : tx(`あと${reset}でリセット`, `resets in ${reset}`);
     node.setAttribute("aria-label", `${label} ${value}${reset ? tx(`、${resetText}`, `, ${resetText}`) : ""}`);
@@ -683,12 +795,19 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
   }
 
   function balancesFor(service) {
-    const balances = (service.balances ?? []).filter((balance) => balance.state || (Number.isFinite(balance.amount) && balance.amount >= 0));
-    if (service.id !== "claude-api") return balances;
-    const amounts = balances.filter((balance) => !balance.state);
+    const balances = (service.balances ?? []).filter(b => b.state ||
+      (Number.isFinite(b.amount) && (b.amount >= 0 || service.id === "openai-api")));
+    if (service.id !== "claude-api" && service.id !== "openai-api") return balances;
+    const amounts = balances.filter(b => !b.state);
     if (!amounts.length) return balances;
-    const expiresAt = amounts.map((balance) => balance.expiresAt).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
-    return [{ unit: "usd", amount: amounts.reduce((total, balance) => total + balance.amount, 0), expiresAt, breakdown: balances }];
+    const active = amounts.filter(b => b.amount !== 0 && (!b.expiresAt || Date.parse(b.expiresAt) > Date.now()));
+    const sum = rows => rows.reduce((total, row) => total + row.amount, 0);
+    const expiresAt = active.map(b => b.expiresAt).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+    // The card shows a date, so everything that ends on that date belongs to the amount beside it.
+    const day = value => new Date(value).toDateString();
+    const first = active.filter(b => b.expiresAt && day(b.expiresAt) === day(expiresAt));
+    const partial = expiresAt && first.length < active.length ? sum(first) : null;
+    return [{ unit: "usd", amount: sum(active), expiresAt, partial, breakdown: active }];
   }
 
   function balanceAmount(balance) {
@@ -710,8 +829,8 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
       for (const balance of balances) card.append(balanceDisplay(balance));
       if (service.id === "codex" && balances.length) card.append(element("span", "hp-usage-balance-detail",
         tx("サブスクの枠を超えた分に使う", "Used after plan limits")));
-      if (service.stale && service.status === "error") card.append(reason(service));
-      const status = serviceMessage(service, balances.length);
+      if (service.stale && service.status === "error") card.append(reason(service, "balanceOrder"));
+      const status = serviceMessage(service, balances.length, "balanceOrder");
       if (status) card.append(status);
       cards.append(card);
     }
@@ -730,7 +849,8 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
     box.append(amount);
     if (balance.breakdown) {
       box.title = balance.breakdown.map((item) => {
-        const label = item.kind === "purchasedCredit" ? tx("購入したクレジット", "Purchased credits")
+        const label = item.kind === "apiCredit" ? tx("クレジット", "Credits")
+          : item.kind === "purchasedCredit" ? tx("購入したクレジット", "Purchased credits")
           : item.label || tx("プラン特典のクレジット", "Plan credits");
         const expires = expiryText(item.expiresAt, true);
         return [label, balanceAmount(item), expires].filter(Boolean).join(" · ");
@@ -740,6 +860,7 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
     if (balance.expiresAt) {
       const detail = element("span", "hp-usage-balance-detail");
       detail.dataset.expiresAt = balance.expiresAt;
+      if (balance.partial != null) detail.dataset.partial = formatAmount(balance.partial, "usd");
       updateExpiry(detail);
       box.append(detail);
     }
@@ -747,25 +868,41 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
   }
 
   function updateExpiry(node) {
-    node.textContent = expiryText(node.dataset.expiresAt, false);
+    node.textContent = expiryText(node.dataset.expiresAt, false, node.dataset.partial);
   }
 
-  function expiryText(expiresAt, detailed) {
+  function expiryText(expiresAt, detailed, partial) {
     const expires = Date.parse(expiresAt);
     if (!Number.isFinite(expires)) return "";
-    const date = new Intl.DateTimeFormat(english ? "en-US" : "ja-JP", { month: "numeric", day: "numeric" }).format(expires);
-    const remaining = expires - Date.now();
-    if (remaining <= 0) return tx(`${date}に失効`, `Expired ${date}`);
-    const days = Math.ceil(remaining / 86_400_000);
-    return detailed ? tx(`${date}まで（あと${days}日）`, `Until ${date} (${days} days)`) : tx(`${date}まで`, `Until ${date}`);
+    const end = new Date(expires);
+    const now = new Date(Date.now());
+    if (detailed) {
+      const days = Math.ceil((expires - now.getTime()) / 86_400_000);
+      const local = new Intl.DateTimeFormat(english ? "en-US" : "ja-JP", {
+        year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit", hour12: english,
+      }).format(end);
+      return tx(`${local}まで（あと${days}日）`, `Until ${local} (${days} day${days === 1 ? "" : "s"})`);
+    }
+    const sixMonths = new Date(now);
+    sixMonths.setMonth(now.getMonth() + 7, 0);
+    sixMonths.setDate(Math.min(now.getDate(), sixMonths.getDate()));
+    const year = end.getFullYear() !== now.getFullYear() && end > sixMonths ? `${end.getFullYear()}/` : "";
+    const date = `${year}${end.getMonth() + 1}/${end.getDate()}`;
+    if (expires <= now.getTime()) return tx(`${date}に失効`, `Expired ${date}`);
+    if (partial) return tx(`うち${partial}は${date}まで`, `${partial} until ${date}`);
+    return tx(`${date}まで`, `Until ${date}`);
   }
 
   function computeDetail(balance) {
     const { amount, perHour } = balance;
     if (!Number.isFinite(perHour)) return tx("消費量は不明", "Rate unknown");
     if (perHour === 0) return tx("いまは消費していません", "Not consuming now");
-    const hours = Math.floor(amount / perHour);
-    return tx(`消費 ${formatRate(perHour)}/時間 · 約${hours}時間分`, `${formatRate(perHour)}/hour · about ${hours} hours left`);
+    const minutes = amount / perHour < 1;
+    const count = Math.floor(amount * (minutes ? 60 : 1) / perHour);
+    const unit = minutes ? "minute" : "hour";
+    const duration = minutes ? `${count}分` : `${count}時間分`;
+    return tx(`消費 ${formatRate(perHour)}/時間 · 約${duration}`,
+      `${formatRate(perHour)}/hour · about ${count} ${unit}${count === 1 ? "" : "s"} left`);
   }
 
   // A positive amount below the shown precision reads "<0.1" or "<$0.01", never zero.
@@ -788,30 +925,15 @@ export function renderAiUsageProvider({ container, state, request, iconSvg }) {
     return new Intl.NumberFormat(english ? "en-US" : "ja-JP", { maximumFractionDigits: 2 }).format(perHour);
   }
 
-  function errorText(code) {
-    switch (code) {
-      case "codexMissing": return tx("Codexが見つかりません。Codexアプリを入れると表示できます。", "Codex was not found. Install the Codex app to show it.");
-      case "changed": return tx("使用状況の応答を読み取れませんでした（サービス側の変更の可能性があります）。", "Could not read the usage response (the service may have changed).");
-      case "timeout": return tx("時間内に応答がありませんでした。", "The service did not respond in time.");
-      case "blocked": return tx("確認画面で止まりました。設定のサインイン画面を開き直してください。", "Stopped at a verification page. Open the sign-in window in Settings again.");
-      case "unavailable": return tx("いまは取得できません。少し待って更新してください。", "Usage is unavailable right now. Try again later.");
-      case "noAccess": return tx("このアカウントでは請求情報を見る権限がありません。", "This account cannot view billing.");
-      case "ambiguous": return tx("Consoleの組織が複数あり、どれかを特定できません。", "Several Console organizations; cannot tell which one.");
-      case "peerMissing": return tx("Gemini Peerを起動すると最新の値を取得できます。", "Start Gemini Peer to get the latest values.");
-      case "peerFailed": return tx("Gemini Peerが利用枠を読み直せませんでした。agyのログインとステータス表示の設定を確認してください。", "Gemini Peer could not re-read the limits. Check the agy sign-in and status line setup.");
-      case "stale": return tx("古い値です（読み直せていません）。少し待って更新してください。", "This reading is old and was not renewed. Try again shortly.");
-      case "noSnapshot": return tx("Gemini Peerにまだ利用枠の記録がありません。少し待って更新してください。", "Gemini Peer has no reading yet. Try again shortly.");
-      case "noValues": return tx("記録に利用枠の値がありませんでした。少し待って更新してください。", "The reading had no values. Try again shortly.");
-      default: return tx("接続できませんでした。", "Could not connect.");
-    }
-  }
-
   return {
     refresh,
     dispose() {
       disposed = true;
       finishDrag(false);
       offChanged();
+      window.clearTimeout(releaseTimer);
+      for (const type of releaseEvents) window.removeEventListener(type, release, true);
+      window.removeEventListener("blur", release);
       window.clearInterval(clock);
       window.clearTimeout(expiryTimer);
     },

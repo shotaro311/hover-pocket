@@ -144,7 +144,14 @@ internal sealed class AiUsageService : IDisposable
                 var snapshot = Snapshot(id);
                 if (force || snapshot.CheckedAt is not { } checkedAt) return true;
                 if (FreshUntil(snapshot) is { } freshUntil && now >= freshUntil) return true;
-                var maxAge = snapshot.Status == AiUsageStatus.SignedOut ? SignedOutRecheckAfter : StaleAfter;
+                if (snapshot.Windows.Any(window => window.ResetsAt is { } reset && checkedAt < reset && reset <= now)) return true;
+                var maxAge = snapshot switch
+                {
+                    { Status: AiUsageStatus.SignedOut } => SignedOutRecheckAfter,
+                    { ErrorCode: AiUsageErrorCodes.Network or AiUsageErrorCodes.Timeout } => TimeSpan.FromSeconds(20),
+                    { Id: AiUsageServiceIds.OpenAiApi, Status: AiUsageStatus.Ok or AiUsageStatus.Error } => TimeSpan.FromMinutes(15),
+                    _ => StaleAfter
+                };
                 return now - checkedAt >= maxAge;
             }).ToArray();
             if (due.Length == 0) return;

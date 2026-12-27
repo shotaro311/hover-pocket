@@ -286,6 +286,54 @@ internal static partial class AiUsageParsers
         return new AiUsageReading(null, [], balances);
     }
 
+    public static AiUsageReading ParseOpenAiCredits(JsonElement credits, DateTimeOffset now)
+    {
+        static decimal Amount(JsonElement item, string name) =>
+            item.TryGetProperty(name, out var field) && field.ValueKind == JsonValueKind.Number
+            && field.TryGetDecimal(out var number) && (number != 0 || field.GetDouble() == 0)
+                ? number : throw new AiUsageParseException("invalid credit amount");
+
+        static DateTimeOffset Instant(JsonElement item, string name) =>
+            ReadNumber(item, name) is { } seconds and >= 0 and <= 253402300799
+                ? DateTimeOffset.UnixEpoch.AddSeconds(seconds) : throw new AiUsageParseException("invalid credit timestamp");
+
+        if (credits.ValueKind != JsonValueKind.Object || !credits.TryGetProperty("grants", out var grants)
+            || (grants.ValueKind != JsonValueKind.Null && (grants.ValueKind != JsonValueKind.Array || grants.GetArrayLength() > 500)))
+            throw new AiUsageParseException("invalid credit grants");
+        var total = Amount(credits, "total");
+        if (total is < -1_000_000m or > 10_000_000m) throw new AiUsageParseException("credit total out of range");
+        if (total is >= -0.01m and <= 0) total = 0;
+
+        AiUsageReading TotalOnly() => new(null, [], [new AiUsageBalance("apiCredit", null, total, "usd", null)]);
+        if (grants.ValueKind == JsonValueKind.Null) return TotalOnly();
+
+        var active = new List<(DateTimeOffset? Expiry, decimal Amount)>();
+        foreach (var grant in grants.EnumerateArray())
+        {
+            if (grant.ValueKind != JsonValueKind.Object || !grant.TryGetProperty("scheduled", out var scheduled)
+                || scheduled.ValueKind is not (JsonValueKind.True or JsonValueKind.False)
+                || !grant.TryGetProperty("expiresAt", out var expiry))
+                throw new AiUsageParseException("invalid credit grant");
+            var granted = Amount(grant, "granted");
+            var used = Amount(grant, "used");
+            if (granted < 0 || used < 0) throw new AiUsageParseException("negative credit grant");
+            var effective = Instant(grant, "effectiveAt");
+            DateTimeOffset? expires = expiry.ValueKind == JsonValueKind.Null ? null : Instant(grant, "expiresAt");
+            if (!scheduled.GetBoolean() && effective <= now && !(expires <= now) && granted > used)
+                active.Add((expires, granted - used));
+        }
+
+        // Only attach dates when they explain the available total, including any undated portion.
+        if (total > 0 && active.Count > 0 && active.All(item => item.Amount <= total + 0.01m)
+            && Math.Abs(active.Sum(item => item.Amount) - total) <= 0.01m)
+        {
+            var balances = active.GroupBy(item => item.Expiry).OrderBy(group => group.Key ?? DateTimeOffset.MaxValue)
+                .Select(group => new AiUsageBalance("apiCredit", null, group.Sum(item => item.Amount), "usd", group.Key)).ToArray();
+            return new AiUsageReading(null, [], balances);
+        }
+        return TotalOnly();
+    }
+
     // A tranche list that is present must be an array (or null); any other shape is a format change,
     // never a silently skipped half of the balance.
     private static JsonElement? TrancheList(JsonElement credits, string name)
@@ -309,7 +357,7 @@ internal static partial class AiUsageParsers
         if (amount is null && ReadInt64(tranche, "remaining_amount_minor_units") is { } minor && ReadString(tranche, "currency") == "USD")
             amount = CheckedAmount(minor, 2);
         return amount is { } value
-            ? (value, ReadTime(tranche, "expires_at"))
+            ? (value, ReadTime(tranche, "shown_expires_at") ?? ReadTime(tranche, "expires_at"))
             : throw new AiUsageParseException("credit tranche has no remaining amount");
     }
 

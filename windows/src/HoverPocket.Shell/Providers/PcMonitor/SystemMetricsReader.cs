@@ -47,6 +47,10 @@ internal sealed class SystemMetricsReader
         return (cpuUsage, memory);
     }
 
+    internal static bool BatteryAbsent() =>
+        Native.GetSystemPowerStatus(out var status)
+        && status.BatteryFlag != 255 && (status.BatteryFlag & 128) != 0;
+
     public void Reset()
     {
         _hasPreviousTimes = false;
@@ -86,6 +90,21 @@ internal sealed class SystemMetricsReader
 
     private static class Native
     {
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct PowerStatus
+        {
+            internal byte AcLineStatus;
+            internal byte BatteryFlag;
+            internal byte BatteryLifePercent;
+            internal byte SystemStatusFlag;
+            internal uint BatteryLifeTime;
+            internal uint BatteryFullLifeTime;
+        }
+
+        [DllImport("kernel32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool GetSystemPowerStatus(out PowerStatus status);
+
         [StructLayout(LayoutKind.Sequential)]
         internal struct FileTime
         {

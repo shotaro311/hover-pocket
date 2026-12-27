@@ -15,7 +15,12 @@ internal sealed class NvmlGpuReader : IDisposable
     private bool _reconnect;
     private long _reconnectAt;
     private List<DeviceState> _devices = [];
+    private DeviceState? _mainDisplayGpu;
+    private long _nextDisplayCheck;
     private bool _disposed;
+
+    /// <summary>Null when NVML could not be asked, so "unknown" is never taken for "no NVIDIA GPU".</summary>
+    internal uint? DetectedCount { get; private set; }
 
     public (IReadOnlyList<PcMonitorGpuSample> Gpus, bool GpuAvailable) Read()
     {
@@ -35,6 +40,14 @@ internal sealed class NvmlGpuReader : IDisposable
             return ([], false);
         }
 
+        if (now >= _nextDisplayCheck)
+        {
+            _mainDisplayGpu = _devices.Any(device => device.Pci is not null) && MainDisplayReader.Read() is { } display
+                ? _devices.Find(device => device.Pci?.Matches(display.Bus, display.Device) == true)
+                : null;
+            _nextDisplayCheck = now + 5 * Stopwatch.Frequency;
+        }
+
         var results = new List<PcMonitorGpuSample>(_devices.Count);
         foreach (var device in _devices)
         {
@@ -46,7 +59,8 @@ internal sealed class NvmlGpuReader : IDisposable
                     null,
                     device.PowerLimitWatts,
                     null,
-                    null));
+                    null,
+                    false));
                 continue;
             }
 
@@ -59,7 +73,8 @@ internal sealed class NvmlGpuReader : IDisposable
                 power,
                 device.PowerLimitWatts,
                 memoryUsed,
-                memoryTotal));
+                memoryTotal,
+                !device.Disconnected && device == _mainDisplayGpu));
         }
 
         return (results, results.Count > 0);
@@ -68,6 +83,7 @@ internal sealed class NvmlGpuReader : IDisposable
     public void Release()
     {
         ShutdownAndUnload();
+        DetectedCount = null;
         _devices = [];
         _reconnect = false;
         _reconnectAt = 0;
@@ -119,6 +135,7 @@ internal sealed class NvmlGpuReader : IDisposable
                 var initRc = _api.Init();
                 if (initRc is not (0 or 5))
                 {
+                    DetectedCount = null;
                     ScheduleReconnect(now, unload: true);
                     return;
                 }
@@ -127,6 +144,8 @@ internal sealed class NvmlGpuReader : IDisposable
             }
 
             var countRc = _api.Count(out var count);
+            DetectedCount = countRc == 0 ? count : null;
+
             if (countRc != 0 || count == 0)
             {
                 ScheduleReconnect(now, unload: true);
@@ -154,7 +173,13 @@ internal sealed class NvmlGpuReader : IDisposable
                     powerLimitWatts = limitMw / 1000d;
                 }
 
-                found.Add(new DeviceState(handle, name, powerLimitWatts));
+                PciAddress? pci = null;
+                if (_api.PciInfo is { } readPci && readPci(handle, out var info) == 0)
+                {
+                    pci = new PciAddress(info.Domain, info.Bus, info.Device);
+                }
+
+                found.Add(new DeviceState(handle, name, powerLimitWatts, pci));
             }
 
             if (found.Count == 0)
@@ -164,8 +189,13 @@ internal sealed class NvmlGpuReader : IDisposable
             }
 
             _devices = found;
+            _nextDisplayCheck = 0;
             _reconnect = false;
             _reconnectAt = 0;
+            if (found.Count < count)
+            {
+                ScheduleReconnect(now, unload: false);
+            }
         }
         catch (Exception ex) when (ex is Win32Exception
             or DllNotFoundException
@@ -173,6 +203,8 @@ internal sealed class NvmlGpuReader : IDisposable
             or BadImageFormatException
             or PlatformNotSupportedException)
         {
+            // nvml.dll comes with the NVIDIA driver; a PC without it has no NVIDIA GPU in use.
+            DetectedCount = ex is Win32Exception { NativeErrorCode: 126 } ? 0 : null;
             ScheduleReconnect(now, unload: true);
         }
     }
@@ -310,13 +342,15 @@ internal sealed class NvmlGpuReader : IDisposable
             }
         }
 
+        _mainDisplayGpu = null;
         _initialized = false;
         _api?.Dispose();
         _api = null;
     }
 
-    private sealed class DeviceState(nint handle, string name, double? powerLimitWatts)
+    private sealed class DeviceState(nint handle, string name, double? powerLimitWatts, PciAddress? pci)
     {
+        public PciAddress? Pci { get; } = pci;
         public nint Handle { get; } = handle;
         public string Name { get; } = name;
         public double? PowerLimitWatts { get; } = powerLimitWatts;
@@ -367,6 +401,15 @@ internal sealed class NvmlGpuReader : IDisposable
         public uint Memory;
     }
 
+    // nvmlPciInfo_t includes a 16-byte legacy bus ID and a trailing 32-byte bus ID.
+    [StructLayout(LayoutKind.Explicit, Size = 68)]
+    private struct NvmlPciInfo
+    {
+        [FieldOffset(16)] internal uint Domain;
+        [FieldOffset(20)] internal uint Bus;
+        [FieldOffset(24)] internal uint Device;
+    }
+
     private sealed class NvmlNativeApi : IDisposable
     {
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -393,6 +436,9 @@ internal sealed class NvmlGpuReader : IDisposable
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate int Memory1Call(nint device, out NvmlMemoryV1 value);
 
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int PciInfoCall(nint device, out NvmlPciInfo value);
+
         private nint _library;
 
         public readonly SimpleCall Init;
@@ -405,6 +451,7 @@ internal sealed class NvmlGpuReader : IDisposable
         public readonly UIntCall? PowerLimit;
         public readonly Memory2Call? Memory2;
         public readonly Memory1Call? Memory1;
+        public readonly PciInfoCall? PciInfo;
 
         public NvmlNativeApi()
         {
@@ -432,6 +479,7 @@ internal sealed class NvmlGpuReader : IDisposable
                 PowerLimit = Optional<UIntCall>("nvmlDeviceGetPowerManagementLimit");
                 Memory2 = Optional<Memory2Call>("nvmlDeviceGetMemoryInfo_v2");
                 Memory1 = Optional<Memory1Call>("nvmlDeviceGetMemoryInfo");
+                PciInfo = Optional<PciInfoCall>("nvmlDeviceGetPciInfo_v3");
             }
             catch
             {

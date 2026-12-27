@@ -1,9 +1,15 @@
 ---
 project_slug: hover-menu-preview
-updated: 2026-12-21
+updated: 2026-12-27
 updated_by: claude
 status: production-macos-0.2.22; production-windows-0.2.28
 ---
+
+## 2026-12-27 Windows: AI Usageの不具合・名前のリンク・OpenAI残高と、PC Monitorの容量・総合電力・メインGPUの印（PR・未配信）
+
+- ユーザーの依頼で、AI Usageの表示の不具合（Claude APIの期限が公式画面より約2日遅い、Geminiが誤って「未サインイン」になる、リセット後も古い割合が残る、など）を直し、AI名を押すとアプリ（Geminiはウェブ版、残高は確認ページ）が開くようにし、OpenAI APIのクレジット残高を足した。PC Monitorには、ドライブごとの空き容量、PC全体の消費電力の推定（実測と推定を分けて表示）、メインディスプレイに出力しているGPUの印を足した。仕様は[要件](../docs/requirement/windows-usage-links-pc-status-20261227.md)。macOS版は変えていない。
+- 作業用worktree（ブランチ `claude/win-usage-links-pc-status`）で、ビルドの警告0、画面を動かさない `--verify` の11種（ai-usageは394項目）が合格し、サインイン済みの6サービスの実データも読めた。Gemini 4 Neonのレビューは2回とも重大なしで、要修正はすべて直した（2回目のあとの直しは見せ直していない）。
+- 残り: OpenAIとMuseの本人のサインインと、OpenAIの残高を請求画面と照らすこと。`--verify ui` はpushしたあとのCIで確かめる。リンク先アプリの実際のクリック、推定電力とコンセントの実測の照合、取り込みと配信は未実施。[作業記録](2026-12/2026-12-27_hover-pocket-windows-usage-links-pc-status.md)
 
 ## 2026-12-21 Windows 0.2.28 配信
 
