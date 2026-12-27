@@ -18,7 +18,7 @@ namespace HoverPocket.Shell.Providers.AiUsage;
 /// real WebViews with fixed fake readings. No network access.
 /// <c>--verify ai-usage-live</c>: reads the real services once with the live profile (Debug aid).
 /// </summary>
-internal sealed class AiUsageVerifier
+internal sealed partial class AiUsageVerifier
 {
     private readonly List<string> _failures = [];
     private int _checks;
@@ -34,10 +34,12 @@ internal sealed class AiUsageVerifier
         try
         {
             VerifyParsers();
+            VerifyCreditGrants();
+            await VerifyRefreshIntervalsAsync();
+            await VerifyWebCreationTimeoutAsync();
             VerifySnapshots();
             await VerifyServiceAsync();
             await VerifyAntigravityReaderAsync();
-            await VerifyInPageFetchAsync();
             VerifySettings();
             await VerifyBridgeAndUiAsync(log);
         }
@@ -50,7 +52,7 @@ internal sealed class AiUsageVerifier
             log($"PASS ai-usage verify: {_checks} checks (parsers, stale/sign-out rules, refresh cache, settings, bridge, panel and Settings UI)");
             return 0;
         }
-        log("FAIL ai-usage verify:");
+        log($"FAIL ai-usage verify: {_checks} checks completed");
         foreach (var failure in _failures) log($"- {failure}");
         return 1;
     }
@@ -197,6 +199,21 @@ internal sealed class AiUsageVerifier
                 && balances[1] is { Kind: "purchasedCredit", Amount: 7.34m } && balances[1].ExpiresAt == DateTimeOffset.Parse("2026-12-14T00:00:00Z")
                 && balances[2] is { Kind: "purchasedCredit", Amount: 5.00m } && balances[2].ExpiresAt == DateTimeOffset.Parse("2027-03-01T00:00:00Z"),
                 "claude api: plan grant apart from purchases, purchases one row per expiry, from minor units");
+        }
+        using (var shown = JsonDocument.Parse("""
+            {"promo_tranches":[{"currency":"USD","remaining_amount_minor_units":10000,
+              "expires_at":"2027-05-03T00:00:00Z","shown_expires_at":"2027-05-01T06:07:08Z"}],
+             "tranches":[{"currency":"USD","remaining_amount_minor_units":1200,
+              "expires_at":"2027-05-03T00:00:00Z","shown_expires_at":null},
+              {"currency":"USD","remaining_amount_minor_units":2300,
+              "expires_at":"2027-05-03T00:00:00Z","shown_expires_at":"2027-05-02T06:07:08Z"}]}
+            """))
+        {
+            var balances = AiUsageParsers.ParseClaudeConsoleCredits(shown.RootElement).BalanceList;
+            Check(balances.Count == 3 && balances[0].ExpiresAt == DateTimeOffset.Parse("2027-05-01T06:07:08Z")
+                && balances[1].ExpiresAt == DateTimeOffset.Parse("2027-05-02T06:07:08Z")
+                && balances[2].ExpiresAt == DateTimeOffset.Parse("2027-05-03T00:00:00Z"),
+                "Claude API: group by displayed expiration, including purchases, with fallback for null");
         }
         using (var empty = JsonDocument.Parse("""{"balance":{"money":null,"credits":{"amount_minor":0,"exponent":2}},"tranches":[],"promo_tranches":[]}"""))
             Check(AiUsageParsers.ParseClaudeConsoleCredits(empty.RootElement).BalanceList is [{ Amount: 0m }], "claude api: empty tranches with a zero total read as a real $0");
@@ -395,6 +412,7 @@ internal sealed class AiUsageVerifier
             ["codex"] = AiUsageResult.Success(new AiUsageReading("Pro", [new AiUsageWindow("c", "session", null, 10, null, 300)])),
             ["claude"] = AiUsageResult.Success(new AiUsageReading("Max 5x", [new AiUsageWindow("a", "weekly", "Fable", 35, null, 10080)])),
             ["claude-api"] = AiUsageResult.Success(new AiUsageReading(null, [], [new AiUsageBalance("planCredit", "API credit (Max)", 100m, "usd", null)])),
+            ["openai-api"] = AiUsageResult.Success(new AiUsageReading(null, [], [new AiUsageBalance("apiCredit", null, -1.23m, "usd", null)])),
             ["gemini"] = AiUsageResult.SignedOut(),
             ["antigravity"] = AiUsageResult.Success(new AiUsageReading("Gemini 4 Hydrogen (High)", [new AiUsageWindow("g", "weekly", null, 5.1, null, 10080)], ObservedAt: DateTimeOffset.Parse("2026-11-18T00:59:00Z"))),
             ["colab"] = AiUsageResult.SignedOut(),
@@ -519,7 +537,7 @@ internal sealed class AiUsageVerifier
         var state = JsonSerializer.SerializeToNode(service.BuildState(["muse"]), BridgeJson.Options)!;
         var services = state["services"]!.AsArray();
         JsonNode Service(string id) => services.Single(node => node!["id"]!.GetValue<string>() == id)!;
-        Check(services.Count == 7 && Service("muse")["visible"]!.GetValue<bool>() == false && Service("codex")["signIn"]!.GetValue<string>() == "codex"
+        Check(services.Count == 8 && Service("muse")["visible"]!.GetValue<bool>() == false && Service("codex")["signIn"]!.GetValue<string>() == "codex"
             && Service("antigravity")["signIn"]!.GetValue<string>() == "peer" && Service("antigravity")["sharedWith"] is null
             && Service("antigravity")["fetchedAt"]!.GetValue<string>() == DateTimeOffset.Parse("2026-11-18T00:59:00Z").ToString("O")
             && Service("claude")["windows"]![0]!["model"]!.GetValue<string>() == "Fable"
@@ -804,7 +822,7 @@ internal sealed class AiUsageVerifier
         var loaded = store.Load(providers.ProviderIds);
         Check(loaded.AiUsageHiddenServices.SequenceEqual(["muse", "antigravity"]), "settings: hidden services persist");
         Check(loaded.AiUsageView == "list" && loaded.AiUsageSort is null
-            && loaded.AiUsageServiceOrder.SequenceEqual(["muse", "gemini", "colab", "codex", "claude", "claude-api", "antigravity"]),
+            && loaded.AiUsageServiceOrder.SequenceEqual(["muse", "gemini", "colab", "codex", "claude", "claude-api", "openai-api", "antigravity"]),
             "settings: invalid preferences fall back and the saved order keeps hidden services, dropping unknown and duplicate ids");
         Check(loaded.AiUsageBalanceOrder.SequenceEqual(loaded.AiUsageServiceOrder),
             "settings: migrating a prior custom order retains the original relative order of balances");
@@ -815,7 +833,7 @@ internal sealed class AiUsageVerifier
         var reopened = new UserSettingsStore(store.RootDirectory).Load(providers.ProviderIds);
         Check(reopened.AiUsageView == "meter" && reopened.AiUsageSort == new AiUsageListSort("other", "desc")
             && reopened.AiUsageServiceOrder.SequenceEqual(loaded.AiUsageServiceOrder)
-            && reopened.AiUsageBalanceOrder.SequenceEqual(["claude-api", "colab", "codex", "claude", "gemini", "antigravity", "muse"]),
+            && reopened.AiUsageBalanceOrder.SequenceEqual(["claude-api", "colab", "codex", "claude", "openai-api", "gemini", "antigravity", "muse"]),
             "settings: meter, list sort and both independent normalized orders survive a new store");
     }
 
@@ -840,6 +858,7 @@ internal sealed class AiUsageVerifier
                 new AiUsageBalance("planCredit", "API credit (Max)", 100m, "usd", now.AddDays(24)),
                 new AiUsageBalance("purchasedCredit", null, 12.34m, "usd", now.AddDays(26)),
                 new AiUsageBalance("purchasedCredit", null, 0.004m, "usd", now.AddDays(90))])),
+            ["openai-api"] = AiUsageResult.Success(new AiUsageReading(null, [], [new AiUsageBalance("apiCredit", null, -1.23m, "usd", null)])),
             ["gemini"] = AiUsageResult.SignedOut(),
             ["antigravity"] = AiUsageResult.Success(new AiUsageReading("Gemini 4 Hydrogen (High)", [
                 new AiUsageWindow("antigravity:gemini-5h", "session", null, 0, now.AddHours(4).AddMinutes(30), 300),
@@ -868,8 +887,9 @@ internal sealed class AiUsageVerifier
             return JsonNode.Parse(raw!)!;
         }
 
+        await VerifyServiceLinksAsync(controller, panel, settings, Call);
         var initial = await Call(panel, "aiUsage.getState", new { refresh = true });
-        Check(initial["result"]?["services"]?.AsArray().Count == 7, "bridge: panel reads the usage state");
+        Check(initial["result"]?["services"]?.AsArray().Count == 8, "bridge: panel reads the usage state");
         using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while (controller.AiUsageForVerify!.Snapshot("muse").Status == AiUsageStatus.Idle) await Task.Delay(20, wait.Token);
         Check((await Call(panel, "aiUsage.signIn", new { service = "claude" }))["error"]?["code"]?.GetValue<string>() == "unknown_method",
@@ -902,7 +922,7 @@ internal sealed class AiUsageVerifier
         var balancesFirst = await Call(settings, "aiUsage.setPresentation", new { balanceOrder = new[] { "colab", "unknown", "colab" } });
         var balanceEvent = settingsEvents.Select(json => JsonNode.Parse(json)!).Last(node => node["event"]?.GetValue<string>() == "aiUsage.changed");
         Check(balancesFirst["result"]?["order"]?.AsArray()[0]?.GetValue<string>() == "codex"
-            && balancesFirst["result"]?["balanceOrder"]?.AsArray().Count == 7
+            && balancesFirst["result"]?["balanceOrder"]?.AsArray().Count == 8
             && balanceEvent["payload"]?["balanceOrder"]?.AsArray()[0]?.GetValue<string>() == "colab"
             && (await Call(panel, "aiUsage.getState"))["result"]?["balanceOrder"]?.AsArray()[0]?.GetValue<string>() == "colab",
             "bridge: Settings saves, normalizes and broadcasts only the balance order");
@@ -910,8 +930,11 @@ internal sealed class AiUsageVerifier
             view = "list", order = AiUsageServiceIds.All, balanceOrder = AiUsageServiceIds.All, sort = (object?)null
         });
         Check(restored["result"]?["view"]?.GetValue<string>() == "list" && restored["result"]?["sort"] is null
-            && (await Call(panel, "aiUsage.getState"))["result"]?["order"]?.AsArray().Count == 7, "bridge: Settings can save order and clear sort");
+            && (await Call(panel, "aiUsage.getState"))["result"]?["order"]?.AsArray().Count == 8, "bridge: Settings can save order and clear sort");
 
+        log($"ai-usage before WebView2: {_checks} checks, {_failures.Count} failures");
+        await VerifyInPageFetchAsync();
+        await VerifyOfflineSitesAsync();
         await VerifyPanelUiAsync(controller, store, readings, log);
 
         var hidden = await Call(settings, "aiUsage.setVisible", new { service = "muse", visible = false });
@@ -940,7 +963,7 @@ internal sealed class AiUsageVerifier
         };
         window.Content = web;
         IDisposable? attachment = null;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(100));
         try
         {
             window.Show();
@@ -1040,7 +1063,7 @@ internal sealed class AiUsageVerifier
                             && Math.abs(rect.left - left) < 0.1 && Math.abs(rect.right - right) < 0.1
                             && style.whiteSpace === 'normal' && style.textOverflow === 'clip'
                             && reason.scrollWidth <= reason.clientWidth && reason.scrollHeight <= reason.clientHeight
-                            && reason.clientHeight <= 2 * parseFloat(style.lineHeight) + 1;
+                            && style.maxHeight === 'none';
                     },
                     scrollingList() {
                         const body = this.one('.hp-usage-body');
@@ -1102,12 +1125,20 @@ internal sealed class AiUsageVerifier
                 """);
             const string defaultListOrder = "codex,claude,gemini,antigravity,muse";
             const string listAfterDrag = "claude,codex,gemini,antigravity,muse";
-            const string listDragOrder = "claude,codex,claude-api,gemini,antigravity,colab,muse";
-            const string movedBalanceOrder = "claude-api,codex,colab";
-            const string savedBalanceOrder = "claude-api,claude,codex,gemini,antigravity,colab,muse";
+            const string listDragOrder = "claude,codex,claude-api,openai-api,gemini,antigravity,colab,muse";
+            const string movedBalanceOrder = "claude-api,codex,openai-api,colab";
+            const string savedBalanceOrder = "claude-api,claude,codex,openai-api,gemini,antigravity,colab,muse";
             const string settingsOrder = "codex,claude,gemini,muse,antigravity";
             string Ordered(string order) => $"usageVerify.services() === '{order}'";
             string BalanceOrdered(string order) => $"usageVerify.services('balanceOrder') === '{order}'";
+            // Off screen, WPF and WebView2 can use different display scales. Test the smallest real panel either way.
+            var viewportScale = JsonSerializer.Deserialize<double>(await web.ExecuteScriptAsync("innerWidth")) / minWidth;
+            if (Math.Abs(viewportScale - 1) > 0.01)
+            {
+                window.Width /= viewportScale;
+                window.Height /= viewportScale;
+                await WaitFor($"Math.abs(innerWidth - {minWidth}) <= 2");
+            }
             // With hover switching, a header button that moves under a resting pointer selects another tool,
             // which moves it back again: the panel then flips between the two tools without end.
             await web.ExecuteScriptAsync("""
@@ -1154,7 +1185,7 @@ internal sealed class AiUsageVerifier
                 """), "panel UI: signed-out and error rows keep their guidance without percentage bars");
             Check(await Js("""
                 usageVerify.values('antigravity') === '100%|94.9%'
-                && usageVerify.all('.hp-usage-updated').length === 1 && /^\d{2}:\d{2} 更新$/.test(usageVerify.text('.hp-usage-updated'))
+                && usageVerify.all('.hp-usage-updated').length === 1 && /^\d{2}:\d{2} 更新・未取得1・未サインイン1$/.test(usageVerify.text('.hp-usage-updated'))
                 && !/更新|Max 5x|Gemini 4 Hydrogen|経過/.test(usageVerify.text('.hp-usage-body'))
                 && !usageVerify.one('.hp-usage-pace, .hp-usage-plan, .hp-usage-model')
                 """), "panel UI: Antigravity shows remaining percentages and only the header shows update time");
@@ -1225,7 +1256,7 @@ internal sealed class AiUsageVerifier
             await web.ExecuteScriptAsync("usageVerify.one('[data-sort-column=session]').click()");
             await WaitFor(Ordered("claude,codex,antigravity,gemini,muse"));
             Check(await Js("usageVerify.sort()?.getAttribute('aria-sort') === 'ascending' && !usageVerify.one('[data-section=order] .hp-usage-handle')"
-                + " && !!usageVerify.grip('codex', 'balanceOrder') && " + BalanceOrdered("codex,claude-api,colab")),
+                + " && !!usageVerify.grip('codex', 'balanceOrder') && " + BalanceOrdered("codex,claude-api,openai-api,colab")),
                 "panel UI: ascending list sort hides only the plan handles and preserves the balance order");
             Check(await Js("usageVerify.reasonFits('muse')"), "panel UI: an error without values aligns with the session column even when sorted");
             await web.ExecuteScriptAsync("usageVerify.one('[data-sort-column=session]').click()");
@@ -1247,7 +1278,7 @@ internal sealed class AiUsageVerifier
                 Check(await Js("usageVerify.beginMove('claude','codex') && " + Ordered(listAfterDrag)
                     + " && usageVerify.grip('claude').getAttribute('aria-label') === 'Claudeを移動'"
                     + " && document.activeElement === usageVerify.grip('claude')"
-                    + " && " + BalanceOrdered("codex,claude-api,colab")),
+                    + " && " + BalanceOrdered("codex,claude-api,openai-api,colab")),
                     $"panel UI: live pointer move reorders only plan rows and keeps focus ({cancel})");
                 Check(store.Load(providerIds).AiUsageServiceOrder.SequenceEqual(AiUsageServiceIds.All),
                     $"panel UI: provisional order is never saved while the pointer is down ({cancel})");
@@ -1354,7 +1385,7 @@ internal sealed class AiUsageVerifier
             Check(await Js("document.activeElement === usageVerify.grip('codex') && " + BalanceOrdered(movedBalanceOrder)),
                 "panel UI: ArrowUp moves a meter group one position and retains handle focus");
             await web.ExecuteScriptAsync("usageVerify.key(usageVerify.grip('codex', 'balanceOrder'), 'ArrowRight')");
-            await WaitFor(BalanceOrdered("claude-api,colab,codex") + " && !usageVerify.keyGrip.isConnected");
+            await WaitFor(BalanceOrdered("claude-api,openai-api,codex,colab") + " && !usageVerify.keyGrip.isConnected");
             await web.ExecuteScriptAsync("usageVerify.key(usageVerify.grip('codex', 'balanceOrder'), 'ArrowLeft')");
             await WaitFor(BalanceOrdered(movedBalanceOrder) + " && !usageVerify.keyGrip.isConnected");
             await Select("timer");
@@ -1384,7 +1415,7 @@ internal sealed class AiUsageVerifier
             Check(await Js("""
                 usageVerify.text('[data-service=antigravity] .hp-usage-error') === '前回の値を表示中。Gemini Peerを起動すると最新の値を取得できます。'
                 && usageVerify.reasonFits('antigravity')
-                && /^\d{2}:\d{2} の値$/.test(usageVerify.text('[data-service=antigravity] .hp-usage-old'))
+                && /^(\d+\/\d+ )?\d{2}:\d{2} の値$/.test(usageVerify.text('[data-service=antigravity] .hp-usage-old'))
                 && (() => {
                     const stamp = usageVerify.one('[data-service=antigravity] .hp-usage-old');
                     return stamp.getBoundingClientRect().top >= stamp.previousElementSibling.getBoundingClientRect().bottom;
@@ -1441,7 +1472,7 @@ internal sealed class AiUsageVerifier
                     new AiUsageWindow("antigravity:gemini-weekly", "weekly", null, used, DateTimeOffset.UtcNow.AddDays(3), 10080)], ObservedAt: observedAt));
             await ReadAntigravity(AntigravityReading(7, DateTimeOffset.UtcNow.AddMinutes(-6)));
             await WaitFor("usageVerify.values('antigravity') === '93%'");
-            Check(await Js(oldReading + " && usageVerify.text('[data-service=antigravity] .hp-usage-error').startsWith('古い値です')"),
+            Check(await Js(oldReading + " && usageVerify.text('[data-service=antigravity] .hp-usage-error').startsWith('5分以上前の値です。更新ボタンで読み直せます。')"),
                 "panel UI: a snapshot already past freshUntil is immediately shown as old");
 
             await ReadAntigravity(AntigravityReading(8, DateTimeOffset.UtcNow - AiUsageParsers.AntigravityFreshFor + TimeSpan.FromSeconds(4)), newAccount: false);
@@ -1476,6 +1507,14 @@ internal sealed class AiUsageVerifier
             await WaitFor("usageVerify.text('[data-view=list]') === 'List'");
             await WaitFor(peerReason + ".includes('Gemini Peer')");
             Check(await Js(peerReason + " === 'Start Gemini Peer to get the latest values.'"), "panel UI: PeerMissing has the new English guidance");
+            foreach (var (amount, expected) in new[] { (1, "1 minute"), (36, "36 minutes"), (60, "1 hour"), (120, "2 hours") })
+            {
+                readings["colab"] = AiUsageResult.Success(new AiUsageReading(null, [], [new("computeUnits", null, amount, "units", null, 60m)]));
+                await service.RefreshAsync(["colab"], force: true);
+                await WaitFor($"usageVerify.text('[data-service=colab] .hp-usage-balance-detail').includes('about {expected} left')");
+                Check(await Js("usageVerify.one('[data-service=colab] .hp-usage-link').title === 'Open the Colab balance page'"),
+                    "panel UI: Colab English time and link " + expected);
+            }
             await ChangePanelState("settings.setLanguage", new { language = "ja" });
             await WaitFor("usageVerify.text('[data-view=list]') === '一覧'");
 
@@ -1494,8 +1533,8 @@ internal sealed class AiUsageVerifier
             readings["colab"] = AiUsageResult.Success(new AiUsageReading(null, [], [new AiUsageBalance("computeUnits", null, 87.6m, "units", null, 0m)]));
             await service.RefreshAsync(["colab"], force: true);
             await WaitFor("usageVerify.text('[data-service=colab] .hp-usage-balance-amount') === '87.6 CU'");
-            await VerifySettingsUiAsync(controller, store, log);
-            const string settingsBalanceOrder = "claude-api,colab,codex";
+            await VerifySettingsUiAsync(controller, service, store, log);
+            const string settingsBalanceOrder = "claude-api,openai-api,codex,colab";
             await WaitFor(Ordered(settingsOrder) + " && " + BalanceOrdered(settingsBalanceOrder));
             Check(await Js(Ordered(settingsOrder) + " && " + BalanceOrdered(settingsBalanceOrder)),
                 "panel UI: Settings moves update both sections of the open list");
@@ -1503,6 +1542,7 @@ internal sealed class AiUsageVerifier
             await WaitFor($"!!usageVerify.one('.hp-usage-meter-grid') && {Ordered(settingsOrder)} && {BalanceOrdered(settingsBalanceOrder)}");
             Check(await Js(sections + " && " + Ordered(settingsOrder) + " && " + BalanceOrdered(settingsBalanceOrder)),
                 "panel UI: meter reflects both Settings orders");
+            await VerifyUsageChangesAsync(web, controller, dispatcher, Js, WaitFor);
             log("PASS ai-usage panel UI rendered in WebView2");
         }
         finally
@@ -1636,7 +1676,7 @@ internal sealed class AiUsageVerifier
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll", EntryPoint = "mouse_event")] private static extern void MouseEvent(uint flags, uint x, uint y, uint data, nuint extra);
 
-    private async Task VerifySettingsUiAsync(PanelBridgeController controller, UserSettingsStore store, Action<string> log)
+    private async Task VerifySettingsUiAsync(PanelBridgeController controller, AiUsageService service, UserSettingsStore store, Action<string> log)
     {
         var window = new SettingsWindow(controller, false, Path.Combine(store.RootDirectory, "SettingsWebView"), false)
         { Left = -20000, Top = -20000, Width = 940, Height = 900, WindowStartupLocation = WindowStartupLocation.Manual, ShowActivated = false };
@@ -1645,7 +1685,7 @@ internal sealed class AiUsageVerifier
         {
             window.Show();
             while (window.WebViewForVerify?.CoreWebView2 is null
-                || await window.WebViewForVerify.ExecuteScriptAsync("document.querySelectorAll('.ai-usage-settings-row').length === 8") != "true")
+                || await window.WebViewForVerify.ExecuteScriptAsync("document.querySelectorAll('.ai-usage-settings-row').length === 9") != "true")
                 await Task.Delay(100, timeout.Token);
             var web = window.WebViewForVerify;
             await web.ExecuteScriptAsync("document.querySelector('[data-category=ai]').click(); document.querySelector('[data-ai-usage-settings]').scrollIntoView({block:'start'})");
@@ -1668,10 +1708,29 @@ internal sealed class AiUsageVerifier
                 + " && document.querySelector('[data-ai-usage-settings] [data-service=antigravity] .ai-usage-settings-state').textContent === 'Gemini Peerから取得 · Gemini 4 Hydrogen (High)'"
                 + " && document.querySelector('[data-ai-usage-settings] [data-service=antigravity]').textContent.includes('サインインは要りません')"),
                 "settings UI: Antigravity is read from the Gemini Peer, with no sign-in buttons");
+            Check(await Js("""
+                document.querySelector('[data-section=balanceOrder] [data-service=openai-api]').textContent.includes('HoverPocketの本体や記録には渡しません')
+                && !document.querySelector('[data-section=order] [data-service=openai-api], .hp-usage-link')
+                """), "settings UI: OpenAI API explains the dedicated sign-in and has no service link");
+            const string signIn = "document.querySelector('[data-ai-usage-settings] [data-service=gemini] [data-action=signIn]')";
+            await web.ExecuteScriptAsync("window.heldSignIn = " + signIn + "; heldSignIn.focus(); heldSignIn.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}))");
+            await service.RefreshAsync(["colab"], force: true);
+            await Task.Delay(200, timeout.Token);
+            Check(await Js("heldSignIn.isConnected"), "settings UI: a status change does not replace the pressed button");
+            await web.ExecuteScriptAsync("heldSignIn.dispatchEvent(new PointerEvent('pointerup', {bubbles:true}))");
+            while (await Js("heldSignIn.isConnected")) await Task.Delay(50, timeout.Token);
+            Check(await Js("document.activeElement === " + signIn), "settings UI: the sign-in button keeps focus when the list is rebuilt");
+            const string toggle = "document.querySelector('[data-ai-usage-settings] [data-section=order] [data-service=muse] input')";
+            foreach (var state in new[] { "false", "true" })
+            {
+                await web.ExecuteScriptAsync(toggle + ".focus(); " + toggle + ".click()");
+                while (!await Js("!" + toggle + ".disabled && " + toggle + ".checked === " + state)) await Task.Delay(50, timeout.Token);
+                Check(await Js("document.activeElement === " + toggle), "settings UI: the switch keeps focus after it is used");
+            }
             const string order = "[...document.querySelectorAll('.ai-usage-settings-section[data-section=order] .ai-usage-settings-row')].map(n => n.dataset.service).join(',')";
             const string balanceOrder = "[...document.querySelectorAll('.ai-usage-settings-section[data-section=balanceOrder] .ai-usage-settings-row')].map(n => n.dataset.service).join(',')";
             const string initialPlan = "codex,claude,gemini,antigravity,muse";
-            const string initialBalances = "claude-api,codex,colab";
+            const string initialBalances = "claude-api,codex,openai-api,colab";
             Check(await Js(order + " === '" + initialPlan + "' && " + balanceOrder + " === '" + initialBalances + "'"),
                 "settings UI: each section matches its panel order");
             async Task WaitForOrder(string expression, string ids)
@@ -1713,15 +1772,28 @@ internal sealed class AiUsageVerifier
             await web.ExecuteScriptAsync("document.querySelector('[data-section=order] [data-service=muse] [data-move=up]').click()");
             await WaitForOrder(order, "codex,claude,gemini,muse,antigravity");
             var afterPlan = store.Load(providerIds);
-            Check(afterPlan.AiUsageServiceOrder.SequenceEqual(["codex", "claude", "claude-api", "gemini", "muse", "colab", "antigravity"])
+            Check(afterPlan.AiUsageServiceOrder.SequenceEqual(["codex", "claude", "claude-api", "openai-api", "gemini", "muse", "colab", "antigravity"])
                 && afterPlan.AiUsageBalanceOrder.SequenceEqual(original.AiUsageBalanceOrder), "settings UI: Move up saves only the plan order");
             await web.ExecuteScriptAsync("document.querySelector('[data-section=balanceOrder] [data-service=codex] [data-move=down]').click()");
-            await WaitForOrder(balanceOrder, "claude-api,colab,codex");
+            await WaitForOrder(balanceOrder, "claude-api,openai-api,codex,colab");
             var afterBalance = store.Load(providerIds);
-            Check(afterBalance.AiUsageBalanceOrder.SequenceEqual(["claude-api", "claude", "colab", "gemini", "antigravity", "codex", "muse"])
+            Check(afterBalance.AiUsageBalanceOrder.SequenceEqual(["claude-api", "claude", "openai-api", "codex", "gemini", "antigravity", "colab", "muse"])
                 && afterBalance.AiUsageServiceOrder.SequenceEqual(afterPlan.AiUsageServiceOrder), "settings UI: Move down saves only the balance order");
             await Task.Delay(150, timeout.Token);
             await Capture(web.CoreWebView2, "settings");
+            await web.ExecuteScriptAsync("document.querySelector('[data-service=muse] input[type=checkbox]').click()");
+            const string hiddenMuse = """
+                (() => {
+                  const row = document.querySelector('.ai-usage-settings-row[data-service=muse]');
+                  return !row.querySelector('input').checked && !row.querySelector('input').disabled
+                    && row.querySelector('.ai-usage-settings-state').textContent === '使用状況の応答を読み取れませんでした（サービス側の変更の可能性があります）。';
+                })()
+                """;
+            while (!await Js(hiddenMuse)) await Task.Delay(100, timeout.Token);
+            Check(controller.CurrentSettings.AiUsageHiddenServices.Contains("muse"), "settings: hidden service still explains the error");
+            await web.ExecuteScriptAsync("document.querySelector('[data-service=muse] input[type=checkbox]').click()");
+            while (!await Js("document.querySelector('.ai-usage-settings-row[data-service=muse] input:checked:enabled') != null"))
+                await Task.Delay(100, timeout.Token);
             log("PASS ai-usage Settings UI rendered in WebView2");
         }
         finally

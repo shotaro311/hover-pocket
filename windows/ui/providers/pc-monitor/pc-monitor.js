@@ -20,6 +20,13 @@ function formatGiB(bytes) {
   return (bytes / BYTES_PER_GIB).toFixed(1);
 }
 
+function formatCapacity(bytes) {
+  const gib = bytes / BYTES_PER_GIB;
+  return gib >= 1024
+    ? { value: (gib / 1024).toFixed(1), unit: "TiB" }
+    : { value: gib.toFixed(gib < 10 ? 1 : 0), unit: "GiB" };
+}
+
 function shortGpuName(name) {
   const raw = String(name ?? "").trim();
   const cleaned = raw
@@ -89,23 +96,25 @@ export function renderPcMonitorProvider({ container, state, request }) {
   totalCard.hidden = true;
   const totalTitle = el("h3", "hp-pcmon-card-title");
   const totalReading = el("div", "hp-pcmon-total-reading");
+  const totalApprox = el("span", "hp-pcmon-total-unit", tx("約", "≈"));
   const totalNumber = el("span", "hp-pcmon-total-number");
   const totalUnit = el("span", "hp-pcmon-total-unit", "W");
-  totalReading.append(totalNumber, totalUnit);
+  totalReading.append(totalApprox, totalNumber, totalUnit);
   const totalBreakdown = el("p", "hp-pcmon-breakdown");
-  const totalDisclaimer = el(
-    "p",
-    "hp-pcmon-disclaimer",
-    tx(
-      "コンセントで測る電力ではありません（マザーボード・メモリ・ストレージ・ファン・電源の損失を含みません）",
-      "Not wall outlet power (excludes motherboard, memory, storage, fans, and PSU losses).",
-    ),
+  const totalDisclaimer = el("p", "hp-pcmon-disclaimer");
+  const measuredDisclaimer = tx(
+    "コンセントで測る電力ではありません（マザーボード・メモリ・ストレージ・ファン・電源の損失を含みません）",
+    "Not wall outlet power (excludes motherboard, memory, storage, fans, and PSU losses).",
   );
-  totalCard.append(totalTitle, totalReading, totalBreakdown, totalDisclaimer);
+  const totalLead = el("div", "hp-pcmon-total-lead");
+  const totalNotes = el("div", "hp-pcmon-total-notes");
+  totalLead.append(totalTitle, totalReading);
+  totalNotes.append(totalBreakdown, totalDisclaimer);
+  totalCard.append(totalLead, totalNotes);
 
   // System card
   const systemCard = el("article", "hp-pcmon-card");
-  const systemTitle = el("h3", "hp-pcmon-card-title", tx("PC全体", "System"));
+  const systemTitle = el("h3", "hp-pcmon-card-title", tx("CPU・メモリ", "CPU & memory"));
   const cpuUsageRow = createMetricRow(tx("CPU使用率", "CPU usage"), true);
   const memoryRow = createMetricRow(tx("メモリ", "Memory"), true);
   memoryRow.row.dataset.pcmonMemory = "";
@@ -122,7 +131,13 @@ export function renderPcMonitorProvider({ container, state, request }) {
   );
   noGpuNote.hidden = true;
 
-  grid.append(totalCard, systemCard, noGpuNote);
+  const storageCard = el("article", "hp-pcmon-card hp-pcmon-card-storage");
+  const storageGrid = el("div", "hp-pcmon-storage-grid");
+  storageCard.hidden = true;
+  storageCard.append(el("h3", "hp-pcmon-card-title", tx("ストレージ（空き / 全体）", "Storage (free / total)")), storageGrid);
+  let driveRows = [];
+
+  grid.append(totalCard, systemCard, noGpuNote, storageCard);
   body.append(loading, grid);
 
   // Footer
@@ -136,7 +151,7 @@ export function renderPcMonitorProvider({ container, state, request }) {
   root.append(body, footer);
   container.append(root);
 
-  /** @type {Array<{ card: HTMLElement, title: HTMLElement, usageRow: any, powerRow: any, vramRow: any }>} */
+  /** @type {Array<{ card: HTMLElement, title: HTMLElement, badge: HTMLElement, usageRow: any, powerRow: any, vramRow: any }>} */
   let gpuCards = [];
   let lastColumns = 0;
   let hasSample = false;
@@ -177,14 +192,43 @@ export function renderPcMonitorProvider({ container, state, request }) {
     gpuCards = [];
     for (let i = 0; i < count; i += 1) {
       const card = el("article", "hp-pcmon-card");
+      const heading = el("div", "hp-pcmon-gpu-heading");
       const title = el("h3", "hp-pcmon-card-title");
+      const badge = el("span", "hp-pcmon-main", tx("メイン", "Main"));
+      badge.title = tx("メインディスプレイに出力しているGPU", "GPU driving the main display");
+      badge.setAttribute("role", "img");
+      badge.setAttribute("aria-label", badge.title);
+      heading.append(title, badge);
       const usageRow = createMetricRow(tx("GPU使用率", "GPU usage"), true);
       const powerRow = createMetricRow(tx("電力", "Power"), true);
       const vramRow = createMetricRow("VRAM", true);
-      card.append(title, usageRow.row, powerRow.row, vramRow.row);
+      card.append(heading, usageRow.row, powerRow.row, vramRow.row);
       grid.insertBefore(card, noGpuNote);
-      gpuCards.push({ card, title, usageRow, powerRow, vramRow });
+      gpuCards.push({ card, title, badge, usageRow, powerRow, vramRow });
     }
+  }
+
+  function updateStorage(drives) {
+    storageCard.hidden = drives.length === 0;
+    if (driveRows.length !== drives.length || drives.some((drive, i) => drive.name !== driveRows[i].label.textContent)) {
+      driveRows = drives.map(({ name }) => {
+        const metric = createMetricRow(name);
+        metric.bar.setAttribute("aria-label", tx(`${name} の使用量`, `${name} used`));
+        return metric;
+      });
+      storageGrid.replaceChildren(...driveRows.map((metric) => metric.row));
+    }
+
+    drives.forEach(({ name, label, freeBytes, totalBytes }, i) => {
+      const metric = driveRows[i];
+      if (label) metric.row.title = `${name} ${label}`;
+      else metric.row.removeAttribute("title");
+      const free = formatCapacity(freeBytes);
+      const total = formatCapacity(totalBytes);
+      const freeText = free.unit === total.unit ? free.value : `${free.value} ${free.unit}`;
+      metric.value.textContent = `${freeText} / ${total.value} ${total.unit}`;
+      setMetricBar(metric, ((totalBytes - freeBytes) / totalBytes) * 100);
+    });
   }
 
   function applySample(sample) {
@@ -214,12 +258,6 @@ export function renderPcMonitorProvider({ container, state, request }) {
     const hasGpuPower = gpuPowerEntries.length > 0;
     if (hasCpuPower || hasGpuPower) {
       totalCard.hidden = false;
-      totalTitle.textContent = hasCpuPower && hasGpuPower
-        ? tx("CPU＋GPUの電力", "CPU + GPU power")
-        : hasCpuPower
-          ? tx("CPUの電力", "CPU power")
-          : tx("GPUの電力", "GPU power");
-
       let totalWatts = hasCpuPower ? cpuPower : 0;
       const parts = [];
       if (hasCpuPower) {
@@ -229,8 +267,37 @@ export function renderPcMonitorProvider({ container, state, request }) {
         totalWatts += entry.watts;
         parts.push(`${entry.name} ${Math.round(entry.watts)} W`);
       }
-      totalNumber.textContent = String(Math.round(totalWatts));
-      totalBreakdown.textContent = parts.join(" · ");
+      const system = sample?.systemPower;
+      const hasEstimate = Number.isFinite(system?.totalWatts) && Number.isFinite(system?.measuredWatts);
+      totalApprox.hidden = !hasEstimate;
+      if (hasEstimate) {
+        const total = Math.round(system.totalWatts);
+        const measured = Math.round(system.measuredWatts);
+        const estimated = total - measured;
+        const measuredParts = [hasCpuPower && "CPU", hasGpuPower && "GPU"].filter(Boolean).join(tx("・", ", "));
+        totalTitle.textContent = hasGpuPower
+          ? tx("PC全体の消費電力（推定）", "Whole-PC power (estimated)")
+          : tx("グラフィックボードを除く消費電力（推定）", "Power without graphics cards (estimated)");
+        totalNumber.textContent = String(total);
+        totalBreakdown.title = parts.join(" · ");
+        totalBreakdown.textContent = tx(
+          `実測 ${measured}\u00a0W（${measuredParts}）＋ 推定 ${estimated}\u00a0W（メモリ・ストレージ・ファン・基板・電源損失）`,
+          `Measured ${measured}\u00a0W (${measuredParts}) + estimated ${estimated}\u00a0W (memory, storage, fans, motherboard, PSU loss)`,
+        );
+        totalDisclaimer.textContent = hasGpuPower
+          ? tx("モニターとNVIDIA以外のグラフィックボードは含みません。", "Excludes monitors and non-NVIDIA graphics cards.")
+          : tx("モニターとグラフィックボードは含みません。", "Excludes monitors and graphics cards.");
+      } else {
+        totalTitle.textContent = hasCpuPower && hasGpuPower
+          ? tx("CPU＋GPUの電力", "CPU + GPU power")
+          : hasCpuPower
+            ? tx("CPUの電力", "CPU power")
+            : tx("GPUの電力", "GPU power");
+        totalNumber.textContent = String(Math.round(totalWatts));
+        totalBreakdown.removeAttribute("title");
+        totalBreakdown.textContent = parts.join(" · ");
+        totalDisclaimer.textContent = measuredDisclaimer;
+      }
     } else {
       totalCard.hidden = true;
     }
@@ -276,6 +343,7 @@ export function renderPcMonitorProvider({ container, state, request }) {
         const name = gpu?.name || "NVIDIA GPU";
         card.title.textContent = shortGpuName(name);
         card.title.title = name;
+        card.badge.hidden = !gpu?.drivesMainDisplay;
 
         const usage = typeof gpu?.usagePercent === "number" && Number.isFinite(gpu.usagePercent)
           ? gpu.usagePercent
@@ -322,6 +390,10 @@ export function renderPcMonitorProvider({ container, state, request }) {
       setGridColumns(1);
       noGpuNote.hidden = false;
     }
+
+    const drives = Array.isArray(sample?.drives) ? sample.drives : [];
+    updateStorage(drives.filter((drive) => drive?.name && Number.isFinite(drive.totalBytes) && drive.totalBytes > 0
+      && Number.isFinite(drive.freeBytes) && drive.freeBytes >= 0 && drive.freeBytes <= drive.totalBytes));
 
     // Footer timestamp
     const parsedTime = typeof sample?.sampledAt === "string" ? new Date(sample.sampledAt) : new Date();

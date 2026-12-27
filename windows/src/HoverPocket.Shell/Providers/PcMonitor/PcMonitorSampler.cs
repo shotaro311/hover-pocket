@@ -11,6 +11,7 @@ internal sealed class PcMonitorSampler : IDisposable
     private readonly object _sync = new();
     private readonly SystemMetricsReader _systemMetrics = new();
     private readonly CpuPowerReader _cpuPower = new();
+    private readonly StorageReader _storage = new();
     private readonly NvmlGpuReader _nvmlGpu = new();
     private readonly System.Threading.Timer _idleTimer;
     private long _lastSampleTimestamp;
@@ -33,6 +34,12 @@ internal sealed class PcMonitorSampler : IDisposable
             var (cpuUsage, memory) = _systemMetrics.Read();
             var cpuPowerWatts = _cpuPower.ReadWatts();
             var (gpus, gpuAvailable) = _nvmlGpu.Read();
+            var storage = _storage.Read();
+            var cpu = new PcMonitorCpuSample(cpuUsage, cpuPowerWatts);
+            // NVML may count a device but fail to return its handle.
+            var systemPower = gpus.Count == _nvmlGpu.DetectedCount
+                ? SystemPowerEstimator.Estimate(cpu, gpus, SystemMetricsReader.BatteryAbsent(), MemoryModuleReader.Modules, storage?.Disks)
+                : null;
 
             _lastSampleTimestamp = Stopwatch.GetTimestamp();
             _idleTimer.Change(IdleReleaseTimeout, Timeout.InfiniteTimeSpan);
@@ -41,10 +48,12 @@ internal sealed class PcMonitorSampler : IDisposable
             return new PcMonitorSample(
                 DateTimeOffset.Now.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture),
                 DefaultIntervalMs,
-                new PcMonitorCpuSample(cpuUsage, cpuPowerWatts),
+                cpu,
                 memory,
                 gpus,
-                gpuAvailable);
+                gpuAvailable,
+                storage?.Drives ?? [],
+                systemPower);
         }
     }
 
@@ -104,5 +113,6 @@ internal sealed class PcMonitorSampler : IDisposable
         _systemMetrics.Reset();
         _cpuPower.Release();
         _nvmlGpu.Release();
+        _storage.Release();
     }
 }

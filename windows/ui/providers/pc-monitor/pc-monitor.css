@@ -49,17 +49,69 @@
 .hp-pcmon-card {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 5px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 8px 12px;
   border: 1px solid var(--hp-line);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.025);
 }
 
-.hp-pcmon-card-total {
+.hp-pcmon-card-total,
+.hp-pcmon-card-storage {
   grid-column: 1 / -1;
-  gap: 4px;
+}
+
+.hp-pcmon-storage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(140px * var(--hp-text-scale))), 1fr));
+  gap: 5px 16px;
+}
+
+.hp-pcmon-storage-grid .hp-pcmon-value {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+.hp-pcmon-gpu-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hp-pcmon-gpu-heading .hp-pcmon-card-title {
+  min-width: 0;
+}
+
+.hp-pcmon-main {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--hp-accent-2);
+  color: #161b22;
+  font-size: calc(10px * var(--hp-text-scale));
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.hp-pcmon-card-total {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 4px 20px;
+}
+
+.hp-pcmon-total-lead {
+  flex: none;
+  max-width: 100%;
+}
+
+.hp-pcmon-total-notes {
+  flex: 1 1 calc(230px * var(--hp-text-scale));
+  min-width: 0;
 }
 
 .hp-pcmon-card-title {
@@ -113,7 +165,7 @@
 .hp-pcmon-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
 }
 

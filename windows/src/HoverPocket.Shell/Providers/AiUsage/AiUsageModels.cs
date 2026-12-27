@@ -5,19 +5,20 @@ internal static class AiUsageServiceIds
     public const string Codex = "codex";
     public const string Claude = "claude";
     public const string ClaudeApi = "claude-api";
+    public const string OpenAiApi = "openai-api";
     public const string Gemini = "gemini";
     /// <summary>Antigravity CLI (agy) limits, read from the local Gemini Peer; separate from the Gemini app's.</summary>
     public const string Antigravity = "antigravity";
     public const string Colab = "colab";
     public const string Muse = "muse";
 
-    public static IReadOnlyList<string> All { get; } = [Codex, Claude, ClaudeApi, Gemini, Antigravity, Colab, Muse];
+    public static IReadOnlyList<string> All { get; } = [Codex, Claude, ClaudeApi, OpenAiApi, Gemini, Antigravity, Colab, Muse];
 
-    /// <summary>Services read through a hidden WebView2 (everything except Codex).</summary>
-    public static IReadOnlyList<string> Web { get; } = [Claude, ClaudeApi, Gemini, Colab, Muse];
+    /// <summary>Services read through a hidden WebView2 (everything except Codex and Antigravity).</summary>
+    public static IReadOnlyList<string> Web { get; } = [Claude, ClaudeApi, OpenAiApi, Gemini, Colab, Muse];
 
     /// <summary>Services with their own sign-in window. Colab uses Gemini's Google sign-in.</summary>
-    public static IReadOnlyList<string> SignIn { get; } = [Claude, ClaudeApi, Gemini, Muse];
+    public static IReadOnlyList<string> SignIn { get; } = [Claude, ClaudeApi, OpenAiApi, Gemini, Muse];
 
     public static bool IsKnown(string? id) => id is not null && All.Contains(id, StringComparer.Ordinal);
 
@@ -32,6 +33,7 @@ internal static class AiUsageServiceIds
         Codex => "Codex",
         Claude => "Claude",
         ClaudeApi => "Claude API",
+        OpenAiApi => "OpenAI API",
         Gemini => "Gemini",
         Antigravity => "Antigravity",
         Colab => "Colab",

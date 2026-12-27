@@ -1643,7 +1643,8 @@ window.__hoverPocketVerify = {
           .filter((card) => !card.hidden && card.getClientRects().length > 0);
         const trackList = getComputedStyle(pcMonitorGrid).gridTemplateColumns.trim();
         const gridColumns = trackList && trackList !== "none" ? trackList.split(/\s+/).length : 0;
-        const columnsOk = cards.length > 0 && gridColumns > 0 && gridColumns <= cards.length;
+        const columnCards = cards.filter((card) => !card.classList.contains("hp-pcmon-card-storage"));
+        const columnsOk = columnCards.length > 0 && gridColumns > 0 && gridColumns <= columnCards.length;
         const labelsAndValuesOk = cards.every((card) => {
           const cardRect = card.getBoundingClientRect();
           const cardStyle = getComputedStyle(card);

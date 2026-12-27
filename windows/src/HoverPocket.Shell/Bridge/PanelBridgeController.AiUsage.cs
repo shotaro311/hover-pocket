@@ -10,6 +10,7 @@ internal sealed partial class PanelBridgeController
     private string? _pendingSettingsCategory;
     private readonly HashSet<BridgeDispatcher> _readySettingsDispatchers = [];
 
+    internal Func<AiUsageLinks.Destination, bool>? OpenAiUsageForVerify { get; set; }
     internal AiUsageService? AiUsageForVerify => _aiUsage;
 
     private void InitializeAiUsage(Func<string, CancellationToken, Task<AiUsageResult>>? readerOverride)
@@ -137,6 +138,14 @@ internal sealed partial class PanelBridgeController
 
         if (surface == BridgeSurface.Panel)
         {
+            register("aiUsage.openService", async (parameters, token) =>
+            {
+                if (parameters is not { ValueKind: JsonValueKind.Object } request || request.EnumerateObject().Count() != 2)
+                    throw new ArgumentException("ai_usage_link_invalid");
+                var target = AiUsageLinks.Resolve(ReadAiUsageService(parameters), ReadRequiredString(parameters, "section"));
+                Func<AiUsageLinks.Destination, bool>? launch = _externalIntegrationsEnabled ? AiUsageLinks.Launch : OpenAiUsageForVerify;
+                return new { opened = launch is not null && await Task.Run(() => launch(target), token) };
+            });
             register("aiUsage.openSettings", async (_, token) =>
             {
                 var loaded = _readySettingsDispatchers.ToArray();

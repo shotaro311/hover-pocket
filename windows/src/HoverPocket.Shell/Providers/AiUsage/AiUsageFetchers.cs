@@ -51,7 +51,7 @@ internal static class AiUsageCodexReader
 }
 
 /// <summary>
-/// Reads Claude, Claude Console, Gemini, Colab and Muse inside each site's origin through
+/// Reads Claude, Claude Console, OpenAI API, Gemini, Colab and Muse inside each site's origin through
 /// <see cref="AiUsageWebSession"/>. Only fixed paths are requested and every response is parsed in C#;
 /// nothing from these pages reaches the HoverPocket bridge except the normalized windows and balances.
 /// A service is "signed out" only when it says so explicitly (401/403 with a JSON error, or Gemini's
@@ -71,6 +71,7 @@ internal sealed partial class AiUsageWebReader
     {
         AiUsageServiceIds.Claude => new Uri("https://claude.ai/login"),
         AiUsageServiceIds.ClaudeApi => new Uri("https://platform.claude.com/login"),
+        AiUsageServiceIds.OpenAiApi => new Uri(AiUsageLinks.OpenAiBilling),
         // Straight to the Google account chooser; it returns to the usage page after sign-in.
         AiUsageServiceIds.Gemini => new Uri("https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fgemini.google.com%2Fusage"),
         AiUsageServiceIds.Muse => new Uri("https://muse.ai/"),
@@ -86,6 +87,7 @@ internal sealed partial class AiUsageWebReader
         return service switch
         {
             AiUsageServiceIds.Claude or AiUsageServiceIds.ClaudeApi => Under(host, "claude.ai") || Under(host, "anthropic.com") || Under(host, "claude.com"),
+            AiUsageServiceIds.OpenAiApi => Under(host, "openai.com"),
             AiUsageServiceIds.Gemini => Under(host, "google.com") || Under(host, "gemini.google.com"),
             AiUsageServiceIds.Muse => Under(host, "muse.ai"),
             _ => false
@@ -100,6 +102,7 @@ internal sealed partial class AiUsageWebReader
             {
                 AiUsageServiceIds.Claude => await ReadClaudeAsync(session, cancellationToken),
                 AiUsageServiceIds.ClaudeApi => await ReadClaudeApiAsync(session, cancellationToken),
+                AiUsageServiceIds.OpenAiApi => await ReadOpenAiAsync(session, cancellationToken),
                 AiUsageServiceIds.Gemini => await ReadGeminiAsync(session, cancellationToken),
                 AiUsageServiceIds.Colab => await ReadColabAsync(session, cancellationToken),
                 AiUsageServiceIds.Muse => await ReadMuseAsync(session, cancellationToken),
@@ -139,6 +142,7 @@ internal sealed partial class AiUsageWebReader
         if (selected is not { } organization) return AiUsageResult.Failure(AiUsageErrorCodes.Unavailable);
 
         var usage = await GetJsonAsync(session, $"/api/organizations/{organization.Id}/usage", cancellationToken);
+        if (usage.Status == 403 && IsJsonError(usage.Body)) return AiUsageResult.Failure(AiUsageErrorCodes.Unavailable);
         if (Classify(usage) is { } late) return late;
         using var usageDocument = JsonDocument.Parse(usage.Body);
         return AiUsageResult.Success(AiUsageParsers.ParseClaude(usageDocument.RootElement, organization.Plan));
@@ -160,7 +164,7 @@ internal sealed partial class AiUsageWebReader
         if (organization.Id is null) return AiUsageResult.Failure(AiUsageErrorCodes.Unavailable);
         var credits = await GetJsonAsync(session, $"/api/organizations/{organization.Id}/prepaid/credits", cancellationToken);
         // The organization list already proved the session; a refusal here is a billing permission.
-        if (credits.Status is 401 or 403) return AiUsageResult.Failure(AiUsageErrorCodes.NoAccess);
+        if (credits.Status == 403 && IsJsonError(credits.Body)) return AiUsageResult.Failure(AiUsageErrorCodes.NoAccess);
         if (Classify(credits) is { } late) return late;
         using var creditsDocument = JsonDocument.Parse(credits.Body);
         return AiUsageResult.Success(AiUsageParsers.ParseClaudeConsoleCredits(creditsDocument.RootElement));
@@ -174,7 +178,8 @@ internal sealed partial class AiUsageWebReader
     {
         await session.NavigateAsync(new Uri("https://colab.research.google.com/robots.txt"), NavigationTimeout, cancellationToken);
         var response = await GetJsonAsync(session, "/tun/m/ccu-info?authuser=0", cancellationToken);
-        if (response.Status == 401 && !response.Truncated) return AiUsageResult.SignedOut();
+        if (response.Status == 401) return AiUsageResult.SignedOut();
+        if (response.Status == 403) return AiUsageResult.Failure(AiUsageErrorCodes.Unavailable);
         if (Classify(response) is { } early) return early;
         return AiUsageResult.Success(AiUsageParsers.ParseColab(response.Body));
     }
@@ -188,15 +193,18 @@ internal sealed partial class AiUsageWebReader
     /// </summary>
     internal static AiUsageResult? Classify(AiUsageFetchResponse response)
     {
-        if (response.Truncated) return AiUsageResult.Failure(AiUsageErrorCodes.Changed);
-        if (response.Type == "opaqueredirect") return AiUsageResult.Failure(AiUsageErrorCodes.Blocked);
+        if (IsRedirect(response)) return AiUsageResult.Failure(AiUsageErrorCodes.Blocked);
         if (response.Status is 401 or 403)
             return IsJsonError(response.Body) ? AiUsageResult.SignedOut() : AiUsageResult.Failure(AiUsageErrorCodes.Blocked);
         if (response.Status == 429 || response.Status >= 500) return AiUsageResult.Failure(AiUsageErrorCodes.Unavailable);
+        if (response.Truncated) return AiUsageResult.Failure(AiUsageErrorCodes.Changed);
         if (response.Status != 200) return AiUsageResult.Failure(AiUsageErrorCodes.Unavailable);
         if (response.Body.TrimStart().StartsWith('<')) return AiUsageResult.Failure(AiUsageErrorCodes.Blocked);
         return null;
     }
+
+    private static bool IsRedirect(AiUsageFetchResponse response) =>
+        response.Type == "opaqueredirect" || response.Status is 301 or 302 or 303 or 307 or 308;
 
     private static bool IsJsonError(string body)
     {
@@ -215,19 +223,30 @@ internal sealed partial class AiUsageWebReader
 
     private async Task<AiUsageResult> ReadGeminiAsync(AiUsageWebSession session, CancellationToken cancellationToken)
     {
-        await session.NavigateAsync(new Uri("https://gemini.google.com/robots.txt"), NavigationTimeout, cancellationToken);
+        for (var attempt = 0; ; attempt++)
+        {
+            await session.NavigateAsync(new Uri("https://gemini.google.com/robots.txt"), NavigationTimeout, cancellationToken);
+            var (result, renew) = await QueryGeminiAsync(session, cancellationToken);
+            if (!renew || attempt != 0) return result;
+
+            var final = await session.NavigateAsync(new Uri("https://gemini.google.com/usage"), NavigationTimeout,
+                cancellationToken, new Uri("https://accounts.google.com"));
+            if (final == "https://accounts.google.com") return AiUsageResult.SignedOut();
+        }
+    }
+
+    private async Task<(AiUsageResult Result, bool Renew)> QueryGeminiAsync(AiUsageWebSession session, CancellationToken cancellationToken)
+    {
+        // Rediscover a retired signature once. Rate limits and transient errors keep the cached query.
         if (_geminiQuery is { } cached)
         {
             var response = await GetGeminiUsageAsync(session, cached, cancellationToken);
-            try
+            if (response.Status is not (400 or 404 or 409))
             {
-                return GeminiResult(response);
+                try { return GeminiResult(response); }
+                catch (AiUsageParseException) { /* A retired query can also return 200 with null data. */ }
             }
-            catch (AiUsageParseException)
-            {
-                // A retired query answers 200 with `"data": null` and a GraphQL error (seen 2026-12-08).
-                _geminiQuery = null;
-            }
+            _geminiQuery = null;
         }
 
         // The usage page names its own query (signature and variables) in a JSON script block, and
@@ -237,19 +256,21 @@ internal sealed partial class AiUsageWebReader
         {
             var root = document.RootElement;
             if (root.TryGetProperty("signedOut", out var signedOut) && signedOut.ValueKind == JsonValueKind.True)
-                return AiUsageResult.SignedOut();
+                return (AiUsageResult.SignedOut(), true);
             if (ReadDiscoveredString(root, "signature") is not { } signature
                 || ReadDiscoveredString(root, "variables") is not { } variables)
-                return AiUsageResult.Failure(ReadDiscoveredString(root, "error")
-                    is AiUsageErrorCodes.Network or AiUsageErrorCodes.Blocked
-                    ? ReadDiscoveredString(root, "error")!
-                    : AiUsageErrorCodes.Changed);
+            {
+                var code = ReadDiscoveredString(root, "error");
+                return (AiUsageResult.Failure(code is AiUsageErrorCodes.Network or AiUsageErrorCodes.Blocked or AiUsageErrorCodes.Unavailable
+                    ? code : AiUsageErrorCodes.Changed), code == AiUsageErrorCodes.Blocked);
+            }
             _geminiQuery = (signature, variables);
         }
 
         var fresh = await GetGeminiUsageAsync(session, _geminiQuery.Value, cancellationToken);
         try
         {
+            if (fresh.Status is 400 or 404 or 409) throw new AiUsageParseException("retired Gemini query");
             return GeminiResult(fresh);
         }
         catch (AiUsageParseException)
@@ -264,13 +285,13 @@ internal sealed partial class AiUsageWebReader
         GetJsonAsync(session, "/_/BardChatUi/graphql/schemas/GEMINI_WEB_GRAPHQL/executeQuery?query_signature="
             + Uri.EscapeDataString(query.Signature) + "&variables=" + Uri.EscapeDataString(query.Variables), cancellationToken);
 
-    private static AiUsageResult GeminiResult(AiUsageFetchResponse response)
+    private static (AiUsageResult Result, bool Renew) GeminiResult(AiUsageFetchResponse response)
     {
-        if (Classify(response) is { } early) return early;
-        // Signed out, Google answers 200 with `"viewer": null` (checked 2026-11-18).
+        if (Classify(response) is { } early)
+            return (early, IsRedirect(response) || response.Status is 401 or 403);
         return AiUsageParsers.ParseGemini(response.Body) is { } reading
-            ? AiUsageResult.Success(reading)
-            : AiUsageResult.SignedOut();
+            ? (AiUsageResult.Success(reading), false)
+            : (AiUsageResult.SignedOut(), true);
     }
 
     private static string? ReadDiscoveredString(JsonElement root, string name) =>
@@ -287,7 +308,11 @@ internal sealed partial class AiUsageWebReader
         if (_museActionId is { } cached)
         {
             var response = await PostMuseAsync(session, cached, cancellationToken);
-            if (response.Status is not (400 or 404 or 409)) return MuseResult(response);
+            if (response.Status is not (400 or 404 or 409))
+            {
+                try { return MuseResult(response); }
+                catch (AiUsageParseException) { /* The saved action may now point to a different response. */ }
+            }
             _museActionId = null;
         }
 
@@ -314,7 +339,12 @@ internal sealed partial class AiUsageWebReader
             _museActionId = null;
             return AiUsageResult.Failure(AiUsageErrorCodes.Changed);
         }
-        return MuseResult(fresh);
+        try { return MuseResult(fresh); }
+        catch (AiUsageParseException)
+        {
+            _museActionId = null;
+            throw;
+        }
     }
 
     private static AiUsageResult MuseResult(AiUsageFetchResponse response) =>
@@ -407,6 +437,7 @@ internal sealed partial class AiUsageWebReader
           try { page = await fetch("/usage", { credentials: "include", mode: "same-origin", redirect: "manual", headers: { Accept: "text/html" } }); }
           catch { return JSON.stringify({ error: "network" }); }
           if (page.type === "opaqueredirect") return JSON.stringify({ error: "blocked" });
+          if (page.status === 429 || page.status >= 500) return JSON.stringify({ error: "unavailable" });
           if (page.status !== 200) return JSON.stringify({ error: "network" });
           const html = await readCapped(page, 4 * 1024 * 1024);
           if (html.truncated) return JSON.stringify({ error: "changed" });

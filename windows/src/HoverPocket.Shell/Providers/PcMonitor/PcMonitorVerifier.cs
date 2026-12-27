@@ -15,6 +15,10 @@ internal sealed class PcMonitorVerifier
         VerifyCpuUsageMath();
         VerifyEnergyMeterMath();
         VerifyVramValidity();
+        VerifyDriveTargets();
+        VerifyPciMatching();
+        VerifyMemoryModules();
+        VerifySystemPower();
         var liveSummary = VerifyLiveSampler();
 
         if (_failures.Count == 0)
@@ -170,6 +174,90 @@ internal sealed class PcMonitorVerifier
         }
     }
 
+    private void VerifyDriveTargets()
+    {
+        if (!StorageReader.IsLocalVolumeTarget(@"\Device\HarddiskVolume2")
+            || !StorageReader.IsLocalVolumeTarget(@"\Device\Harddisk1\DP(1)0-0+5")
+            || StorageReader.IsLocalVolumeTarget(@"\Device\Volume{1234}")
+            || StorageReader.IsLocalVolumeTarget(@"\??\C:\x")
+            || StorageReader.IsLocalVolumeTarget(null)
+            || StorageReader.IsLocalVolumeTarget(string.Empty))
+        {
+            _failures.Add("storage: incorrect local volume filter");
+        }
+    }
+
+    private void VerifyPciMatching()
+    {
+        var pci = new PciAddress(0, 2, 3);
+        var segmented = new PciAddress(4, 2, 3);
+        if (!pci.Matches(2, 3) || pci.Matches(0x84, 3) || pci.Matches(2, 4)
+            || !segmented.Matches(0x402, 3) || segmented.Matches(2, 3) || pci.Matches(0x402, 3))
+        {
+            _failures.Add("display: incorrect PCI segment/bus/device matching");
+        }
+    }
+
+    private void VerifyMemoryModules()
+    {
+        var table = new List<byte>();
+        foreach (var size in new ushort[] { 0x7FFF, 0, 0xFFFF, 0 })
+        {
+            var slot = new byte[0x28];
+            slot[0] = 17;
+            slot[1] = (byte)slot.Length;
+            BitConverter.TryWriteBytes(slot.AsSpan(0x0C), size);
+            slot[0x0E] = 0x09;
+            slot[0x12] = 0x22;
+            BitConverter.TryWriteBytes(slot.AsSpan(0x26), (ushort)1400);
+            table.AddRange(slot);
+            table.AddRange([65, 0, 0]);
+        }
+
+        var modules = MemoryModuleReader.Parse(table.ToArray());
+        if (modules.Count != 2 || modules.Any(module => module != new MemoryModule(ModuleKind.Ddr5Dimm, 1400)))
+        {
+            _failures.Add("SMBIOS: wrong populated slot count, type or voltage");
+        }
+
+        if (MemoryModuleReader.Parse([]).Count != 0
+            || MemoryModuleReader.Parse([17, 4, 0, 0, 0, 0]).Count != 0
+            || MemoryModuleReader.Parse([17, 0x28, 0, 0]).Count != 0
+            || MemoryModuleReader.Parse(table.GetRange(0, 42).ToArray()).Count != 0)
+        {
+            _failures.Add("SMBIOS: accepted an empty, short or unterminated record");
+        }
+    }
+
+    private void VerifySystemPower()
+    {
+        var cpu = new PcMonitorCpuSample(10, 58.5);
+        var first = new PcMonitorGpuSample("GPU 1", null, 20.2, null, null, null, true);
+        var second = first with { Name = "GPU 2", PowerWatts = 9.6, DrivesMainDisplay = false };
+        var module = new MemoryModule(ModuleKind.Ddr5Dimm, 1400);
+        DiskKind[] disks = [DiskKind.Nvme, DiskKind.Nvme, DiskKind.Nvme, DiskKind.SataSsd, DiskKind.UsbSsd];
+        var estimate = SystemPowerEstimator.Estimate(cpu, [first, second], true, [module, module], disks);
+        // DC = 64.35 + 29.8 + 4.5 + 6.5 + 20 = 125.15 W. AC = 138.126 W.
+        if (estimate is null || Math.Abs(estimate.TotalWatts - 138.126) > 0.001 || Math.Abs(estimate.MeasuredWatts - 88.3) > 0.001)
+        {
+            _failures.Add($"power: unexpected wall/measured estimate {estimate}");
+        }
+
+        if (SystemPowerEstimator.Estimate(cpu with { PowerWatts = null }, [], true, [], null) is not null
+            || SystemPowerEstimator.Estimate(cpu, [], false, [], null) is not null
+            || SystemPowerEstimator.Estimate(cpu, [first, second with { PowerWatts = null }], true, [], disks) is not null)
+        {
+            _failures.Add("power: estimated with missing power or a battery");
+        }
+
+        var fallback = SystemPowerEstimator.Estimate(cpu, [], true, [], null);
+        var known = SystemPowerEstimator.Estimate(cpu, [], true, [default, default], [DiskKind.Nvme]);
+        if (fallback is null || fallback.MeasuredWatts != cpu.PowerWatts || fallback != known)
+        {
+            _failures.Add("power: no GPU, unknown memory or pending storage fallback failed");
+        }
+    }
+
     private string VerifyLiveSampler()
     {
         try
@@ -178,6 +266,36 @@ internal sealed class PcMonitorVerifier
             _ = sampler.Sample();
             Thread.Sleep(1100);
             var second = sampler.Sample();
+            for (var retry = 0; second.Drives.Count == 0 && retry < 4; retry++)
+            {
+                Thread.Sleep(1000);
+                second = sampler.Sample();
+            }
+
+            var systemDrive = Path.GetPathRoot(Environment.SystemDirectory)?.TrimEnd('\\');
+            if (!second.Drives.Any(drive => string.Equals(drive.Name, systemDrive, StringComparison.OrdinalIgnoreCase)))
+            {
+                _failures.Add("live sample: system drive missing");
+            }
+
+            foreach (var drive in second.Drives)
+            {
+                if (drive.Name.Length != 2 || !char.IsAsciiLetterUpper(drive.Name[0]) || drive.Name[1] != ':'
+                    || drive.TotalBytes <= 0 || drive.FreeBytes < 0 || drive.FreeBytes > drive.TotalBytes)
+                {
+                    _failures.Add($"live sample: invalid drive {drive.Name} {drive.FreeBytes}/{drive.TotalBytes}");
+                }
+            }
+
+            if (second.Gpus.Count(gpu => gpu.DrivesMainDisplay) > 1)
+            {
+                _failures.Add("live sample: multiple GPUs driving the main display");
+            }
+
+            if (second.SystemPower is { } estimate && !(estimate.TotalWatts > estimate.MeasuredWatts && estimate.MeasuredWatts > 0))
+            {
+                _failures.Add($"live sample: invalid system power {estimate}");
+            }
 
             if (second.Memory is null || second.Memory.TotalBytes == 0 || second.Memory.UsedBytes > second.Memory.TotalBytes)
             {
@@ -250,7 +368,16 @@ internal sealed class PcMonitorVerifier
                 return $"gpu{index}=[{gpu.Name} util={usage} power={gpuPower} vram={vram}]";
             });
             var gpuSummary = second.Gpus.Count > 0 ? " " + string.Join(" ", gpuDetails) : string.Empty;
-            return $"cpu={cpuText} mem={memText} cpuPower={powerText} gpus={second.Gpus.Count}{gpuSummary}";
+            var drives = string.Join(",", second.Drives.Select(drive => drive.Name));
+            var main = second.Gpus.FirstOrDefault(gpu => gpu.DrivesMainDisplay)?.Name ?? "n/a";
+            var modules = MemoryModuleReader.Modules;
+            var moduleText = modules.Count == 0 ? "n/a" : string.Join(",", modules.Select(module =>
+                $"{module.Kind}@{(module.VoltageMv is { } mv ? $"{mv}mV" : "n/a")}"));
+            var wall = second.SystemPower is { } system
+                ? FormattableString.Invariant($"{system.TotalWatts:F1}W measured={system.MeasuredWatts:F1}W")
+                : "n/a";
+            return $"cpu={cpuText} mem={memText} cpuPower={powerText} gpus={second.Gpus.Count}{gpuSummary}"
+                + $" drives=[{drives}] main=[{main}] modules=[{moduleText}] estimated={wall}";
         }
         catch (Exception ex)
         {
