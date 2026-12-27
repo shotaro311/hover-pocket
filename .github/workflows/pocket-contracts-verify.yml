@@ -2,6 +2,8 @@ name: Verify Pocket Contracts
 
 on:
   push:
+    # Without a branch filter, every release tag push runs this workflow: GitHub ignores paths filters for tags.
+    branches: ["main"]
     paths:
       - "contracts/pocket/v1/**"
       - "docs/adr/**"

@@ -2,6 +2,8 @@ name: Verify Published Release Readback
 
 on:
   push:
+    # Without a branch filter, every release tag push runs this workflow: GitHub ignores paths filters for tags.
+    branches: ["main"]
     paths:
       - "script/verify_release_readback.py"
       - "script/verify_published_macos.sh"
