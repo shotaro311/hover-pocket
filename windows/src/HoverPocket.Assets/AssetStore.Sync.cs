@@ -168,7 +168,7 @@ public sealed partial class AssetStore
             var root = RequireSyncRoot(db); _syncError = null;
             CaptureSyncChanges(db);
             await ExportSyncEventsAsync(db, root, token);
-            ReadSyncEvents(db, root, token);
+            ReadSyncEvents(db, root, everyFile: !onlyWhenEnabled, token);
             // A later event can arrive before its parents, original, or categories.
             for (var pass = 0; pass < 256; pass++)
             {
@@ -240,27 +240,46 @@ public sealed partial class AssetStore
         if (new FileInfo(path).Length > AssetSyncFormat.MaxEventBytes) throw new InvalidDataException("同期イベントが大きすぎます。");
         return AssetSyncFormat.Parse(File.ReadAllBytes(path));
     }
-    private static void ReadSyncEvents(SqliteConnection db, string root, CancellationToken token)
+    // Event files already checked against the DB, by path, with the size and write time they had. Guarded by _writer.
+    private readonly Dictionary<string, (long Length, DateTime Written)> _checkedEvents = new(StringComparer.Ordinal);
+    private long _checkedSince;
+    internal TimeSpan EventRecheckInterval { get; set; } = TimeSpan.FromMinutes(10);
+    /// <summary>
+    /// Event files never change once written, so the resident loop reads only new or altered ones, and all of them again
+    /// every <see cref="EventRecheckInterval"/> to catch a change that kept the size and the write time.
+    /// </summary>
+    private void ReadSyncEvents(SqliteConnection db, string root, bool everyFile, CancellationToken token)
     {
         var dir = Path.Combine(root, "events"); if (!Directory.Exists(dir)) return;
+        if (everyFile || Environment.TickCount64 - _checkedSince >= EventRecheckInterval.TotalMilliseconds)
+        { _checkedEvents.Clear(); _checkedSince = Environment.TickCount64; }
+        var groupId = SyncMeta(db, "groupId");
+        // Asked of the DB on every pass, so a restored DB or a left group reads its files again.
+        var known = new HashSet<string>(StringComparer.Ordinal);
+        using (var cmd = Command(db, "SELECT revision FROM sync_events")) using (var rows = cmd.ExecuteReader()) while (rows.Read()) known.Add(rows.GetString(0));
         foreach (var device in Directory.EnumerateDirectories(dir))
         {
             AssetSyncFormat.SafePath(device);
             if (!AssetSyncFormat.IsId(Path.GetFileName(device))) continue;
-            foreach (var path in Directory.EnumerateFiles(device, "*.json"))
+            // The listing already carries size, write time, and attributes, so an unchanged file costs no further file access.
+            foreach (var file in new DirectoryInfo(device).EnumerateFiles("*.json"))
             {
-                token.ThrowIfCancellationRequested(); AssetSyncFormat.SafePath(path);
+                token.ThrowIfCancellationRequested();
+                var path = file.FullName; var stamp = (file.Length, file.LastWriteTimeUtc);
+                var linked = (file.Attributes & FileAttributes.ReparsePoint) != 0; if (linked) AssetSyncFormat.SafePath(path);
                 var revision = Path.GetFileNameWithoutExtension(path); if (!AssetSyncFormat.IsId(revision)) continue;
+                if (!linked && known.Contains(revision) && _checkedEvents.TryGetValue(path, out var seen) && seen == stamp) continue;
+                _checkedEvents.Remove(path);
                 var e = ReadSyncFile(path);
-                if (e.Revision != revision || e.DeviceId != Path.GetFileName(device) || e.GroupId != SyncMeta(db, "groupId"))
+                if (e.Revision != revision || e.DeviceId != Path.GetFileName(device) || e.GroupId != groupId)
                     throw new InvalidDataException("別グループまたは不正な場所の同期イベントです。");
                 if (Scalar(db, "SELECT body FROM sync_events WHERE revision=$id", ("id", revision)) is string existing)
                 {
                     if (!AssetSyncFormat.SameEvent(JsonSerializer.Deserialize<AssetSyncEvent>(existing, AssetSyncFormat.Json)!, e))
                         throw new InvalidDataException("同じ同期IDの内容が変わっています。");
-                    continue;
                 }
-                AddSyncEvent(db, e, "pending", true);
+                else AddSyncEvent(db, e, "pending", true);
+                _checkedEvents[path] = stamp;
             }
         }
     }

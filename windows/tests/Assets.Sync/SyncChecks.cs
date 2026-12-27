@@ -114,6 +114,32 @@ internal static class SyncChecks
         Check((await e.SyncOnceAsync()).Error is not null,"immutable event tampering rejected");
         await File.WriteAllTextAsync(originalEvent,previous);
 
+        // The resident loop skips event files it has already checked, and still notices every kind of change to them.
+        async Task<string?> Resident()=>(await e.SyncOnceAsync(onlyWhenEnabled:true)).Error;
+        await e.SetSyncEnabledAsync(true); e.EventRecheckInterval=TimeSpan.FromHours(1);
+        Check(await Resident() is null && await Resident() is null,"resident pass accepts unchanged events");
+        using(new FileStream(originalEvent,FileMode.Open,FileAccess.Read,FileShare.None))
+        {
+            Check(await Resident() is null,"resident pass does not reopen a checked event");
+            Check((await e.SyncOnceAsync()).Error is not null,"requested sync reads every event");
+        }
+        Check(await Resident() is null,"resident pass recovers after a failed read");
+        await File.WriteAllTextAsync(originalEvent,JsonSerializer.Serialize(body with { Asset=body.Asset! with { Name="改変" } },AssetSyncFormat.Json));
+        Check(await Resident() is not null && await Resident() is not null,"resident pass keeps rejecting an altered event");
+        await File.WriteAllTextAsync(originalEvent,previous); Check(await Resident() is null,"resident pass accepts the original event again");
+        var written=File.GetLastWriteTimeUtc(originalEvent); var swapped=previous.Replace(body.Revision,body.Revision[..^1]+(body.Revision[^1]=='0'?'1':'0'));
+        await File.WriteAllTextAsync(originalEvent,swapped); File.SetLastWriteTimeUtc(originalEvent,written);
+        e.EventRecheckInterval=TimeSpan.Zero;
+        Check(swapped.Length==previous.Length && await Resident() is not null,"periodic recheck catches a change that kept size and time");
+        await File.WriteAllTextAsync(originalEvent,previous); Check(await Resident() is null,"resident pass accepts the repaired event"); e.EventRecheckInterval=TimeSpan.FromMinutes(10);
+        await d.SetSyncEnabledAsync(true); await d.SyncOnceAsync(onlyWhenEnabled:true);
+        await d.DisconnectSyncAsync(); await d.ConfigureSyncAsync(reverse); await d.SetSyncEnabledAsync(true); await d.SyncOnceAsync(onlyWhenEnabled:true);
+        using(var rejoined=new SqliteConnection("Data Source="+Path.Combine(d.Root,"library.sqlite")+";Pooling=False"))
+        {
+            rejoined.Open(); using var known=rejoined.CreateCommand(); known.CommandText="SELECT count(*) FROM sync_events";
+            Check(Convert.ToInt32(known.ExecuteScalar())>=wire.Length,"resident pass reads every event again after rejoining a group");
+        }
+
         using(var snapshot=new SqliteConnection("Data Source="+Path.Combine(a.Root,"snapshots","sync-before.sqlite")+";Pooling=False"))
         using(var current=new SqliteConnection("Data Source="+Path.Combine(a.Root,"library.sqlite")+";Pooling=False"))
         { snapshot.Open(); current.Open(); current.BackupDatabase(snapshot); }
