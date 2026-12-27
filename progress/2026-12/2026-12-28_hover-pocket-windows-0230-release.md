@@ -1,6 +1,6 @@
 # 2026-12-28 Windows 0.2.30 配信
 
-実施: Claude（Opus 5.6）。ユーザーの「#60も入れて配信」で、[PR #60](https://github.com/shotaro311/hover-pocket/pull/60) を取り込み、[Windows 0.2.30 公開ベータ](https://github.com/shotaro311/hover-pocket/releases/tag/win-v0.2.30) を公開した。macOSは配信していない。この端末の本番のアプリは0.2.29のまま。
+実施: Claude（Opus 5.6）。ユーザーの「#60も入れて配信」で、[PR #60](https://github.com/shotaro311/hover-pocket/pull/60) を取り込み、[Windows 0.2.30 公開ベータ](https://github.com/shotaro311/hover-pocket/releases/tag/win-v0.2.30) を公開した。続けて、ユーザーの「更新する」で、この端末の本番のアプリも0.2.30へ更新した。macOSは配信していない。
 
 ## 内容
 
@@ -45,9 +45,22 @@
 - 公式ページの日英のリンクとREADMEのリンクを0.2.30に替えた [c624526](https://github.com/shotaro311/hover-pocket/commit/c624526c94ed99d32a88c531f3ba00f88e088186) をmainへpushし、[GitHub Pagesの配信](https://github.com/shotaro311/hover-pocket/actions/runs/52128526868) が成功した。公式の2ドメインのCloudflare Worker `hoverpocket-site` には、コミットした中身（LF）を送った（変わったのは `index.html` だけ。version `82570fe4-d153-4126-be27-7f83e0c71944`）。
 - [公式サイト](https://hoverpocket.s-original.com/)、[別ドメイン](https://hoverpocket.shotaromatsumoto.com/)、[GitHub Pages](https://shotaro311.github.io/hover-pocket/) の3か所で、3つのページはどれもコミットした中身と同じハッシュになり、リンクは0.2.30を指す。Setup.exeとPortable ZIPのリンクは配布物へ転送される（302）。
 
+## この端末への反映と復旧方法
+
+- ユーザーの「更新する」で、この端末の本番のアプリも0.2.29から0.2.30へ更新した（2026-12-28 01:15 JST）。
+- 収録中のファイルと動作中のタイマーがないことを確かめ、利用データ（WebView2のプロファイル4つを除く319ファイル）、素材ライブラリ（データベースの整合性の検査はok）、インストール済みの0.2.29一式を、メインのチェックアウトの `artifacts/release-0.2.30-20261228/`（Git管理外、約1.3GB）へ退避した。
+- 公開先から取り直した完全版は、フィードの値と一致し、組み立てたものと同じバイトだった。0.2.29のときと同じスクリプトで `Update.exe apply` を起動し、0.2.29（PID 75524）だけを終了した。約5秒で0.2.30（PID 26668）が起動し、応答している。
+- 照合の結果:
+  - `sq.version`、DLL、Windowsのアプリの一覧の版は、どれも0.2.30。インストール先の573ファイルは、完全版と全部一致した（完全版だけにあるのは、いつもの2つ）。
+  - 診断ログは `process.start` から約1.3秒で `shell.ready` になり、例外はない。Velopackのログの警告は、いつもと同じもの（旧PIDを待てない、自分自身を止めない）だけ。
+  - 利用データを更新の直前と直後で比べた。設定（44項目）、サインイン情報、付箋、タイマー、天気、素材ライブラリ（155件、9テーブル、`quick_check` ok）は変わっていない。変わったのは、Codexの音声機能のログ、モデルの一覧のキャッシュ、ロックと一時ファイルだけ。
+  - インストール先のアプリで `--verify capabilities` と `--verify pc-monitor` が合格し、設定と素材ライブラリは変わっていない。
+  - 待機中の60秒間、アプリの読み書きとほかのファイル操作はどれも0回だった（同期はオフ。0.2.29までは3秒ごとに約70回）。CPUは60秒で約47ミリ秒（1コアの約0.08%）で、計測の刻み（約16ミリ秒）が粗く、0.2.29との差は確かめられていない。
+- 戻す場合は、最新のデータを別に保存してから、`%LOCALAPPDATA%\HoverPocketWin\Update.exe apply --waitPid <動いているアプリのPID> --package <退避フォルダー>\rollback-0.2.29\HoverPocketWin-0.2.29-full.nupkg` を起動してアプリを終了する。旧版への切り戻し自体は試していない。
+
 ## 未確認・残り
 
-- この端末の本番のアプリの更新（0.2.29のまま。ユーザーの指示があれば行う）。
-- 0.2.29から0.2.30への実際の更新と、旧版への切り戻し。
+- 旧版への切り戻し。
+- 本番のパネルの見た目と、設定の窓を閉じる操作（どちらも `--verify` とCIでは合格している）。
 - 数分以上の長い収録でのメモリと、共有フォルダーを使った本番の同期での動き。
 - macOS版の配信（#71・#73はmainに入っているが、未配信）。
