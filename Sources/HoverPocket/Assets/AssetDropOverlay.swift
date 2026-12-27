@@ -34,7 +34,7 @@ final class AssetDropOverlay: ObservableObject {
         }
         screen = target
         if !window!.isVisible { expanded = false; status = "ライブラリへ保存"; loadFolders() }
-        if window!.frame.insetBy(dx: -24, dy: -16).contains(NSEvent.mouseLocation) { expanded = true }
+        if window!.frame.insetBy(dx: -24, dy: -16).contains(NSEvent.mouseLocation), !expanded { expanded = true }
         position(); window?.orderFrontRegardless()
     }
     private func position() {
