@@ -23,7 +23,10 @@ internal sealed class SettingsWindow : Window
     private IDisposable? _bridgeAttachment;
     private WebView2? _webView;
     private Task? _initializationTask;
+    private bool _closed;
     internal WebView2? WebViewForVerify => _webView;
+    internal Task? InitializationForVerify => _initializationTask;
+    internal int DroppedMessagesForVerify { get; private set; }
 
     public SettingsWindow(
         PanelBridgeController bridgeController,
@@ -48,11 +51,18 @@ internal sealed class SettingsWindow : Window
         _bridgeController.SettingsChanged += OnSettingsChanged;
         Closed += (_, _) =>
         {
+            _closed = true;
             try { _bridgeController.VoiceCapture?.SuspendShortcuts(false); } catch (ArgumentException ex) { AppDiagnostics.Record("shortcuts.restore.failed", ex); }
             _bridgeController.SettingsChanged -= OnSettingsChanged;
             _bridgeController.CancelDevicePairing();
             _bridgeAttachment?.Dispose();
         };
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (!e.Cancel) _closed = true;
     }
 
     private void OnSettingsChanged(object? sender, UserSettings settings)
@@ -81,6 +91,13 @@ internal sealed class SettingsWindow : Window
         _root.Children.Add(webView);
 
         await webView.EnsureCoreWebView2Async();
+        // Closed while starting: attaching now would leave a page that nothing detaches.
+        if (_closed)
+        {
+            webView.Dispose();
+            return;
+        }
+
         WebViewSecurityPolicy.ApplyBrowserDebugSettings(webView.CoreWebView2.Settings, _enableDevTools);
         webView.CoreWebView2.NavigationStarting += (_, args) =>
         {
@@ -110,7 +127,9 @@ internal sealed class SettingsWindow : Window
 
         var dispatcher = new BridgeDispatcher(json =>
         {
-            webView.CoreWebView2.PostWebMessageAsJson(json);
+            // A reply or event can finish after the window closed, when its WebView2 is gone.
+            if (!_closed && webView.CoreWebView2 is { } core) core.PostWebMessageAsJson(json);
+            else DroppedMessagesForVerify++;
             return Task.CompletedTask;
         });
         _bridgeAttachment = _bridgeController.Attach(

@@ -25,6 +25,9 @@ internal sealed class SettingsVerifier
             await VerifyAsync();
             await VerifyVoiceSettingsUiAsync();
             await VerifyToolSettingsAsync();
+            await VerifyReplyAfterCloseAsync(disposeWebView: false);
+            await VerifyReplyAfterCloseAsync(disposeWebView: true);
+            await VerifyCloseDuringStartAsync();
             VerifyStartupRegistrationRepair();
         }
         catch (Exception ex)
@@ -182,6 +185,149 @@ internal sealed class SettingsVerifier
         }
         finally { window.Close(); window.WebViewForVerify?.Dispose(); }
         VerifyConsole.WriteLine("PASS tool settings: model/effort durable selection, invalid choice rejection, Focus remove/restore retains data, narrow UI");
+    }
+
+    /// <summary>
+    /// The page's requests are answered from an async void handler, so a reply that finishes after
+    /// the window closed must not touch the closed WebView2: an exception there ends the app.
+    /// The app only closes the window; the verifiers also dispose the WebView2.
+    /// </summary>
+    private async Task VerifyReplyAfterCloseAsync(bool disposeWebView)
+    {
+        var name = disposeWebView ? "close and dispose" : "close only";
+        var providers = ProviderRegistry.CreateDefault();
+        var store = UserSettingsStore.CreateTemporary("SettingsLateReplyVerify");
+        var settings = store.Load(providers.ProviderIds);
+        settings.AiNativeEnabled = true;
+        store.Save(settings);
+        using var controller = new PanelBridgeController(providers, store, settings, externalIntegrationsEnabled: false);
+        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await controller.ReplaceChatForVerifyAsync(new CodexChatCoordinator(async token =>
+        {
+            requested.TrySetResult();
+            await release.Task.WaitAsync(token);
+            return new CodexChatVerifier.Harness().Client();
+        }, new CodexChatVerifier.TestTools(), new CodexChatHistory(Path.Combine(store.RootDirectory, "ChatFixture"))));
+        var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var observer = new BridgeDispatcher(json =>
+        {
+            if (json.Contains("\"state.changed\"", StringComparison.Ordinal) && json.Contains("\"fixture-model\"", StringComparison.Ordinal))
+                published.TrySetResult();
+            return Task.CompletedTask;
+        });
+        using var observerAttachment = controller.Attach(observer, BridgeSurface.Panel);
+        var window = new SettingsWindow(controller, false, Path.Combine(store.RootDirectory, "WebView"), false)
+        { Left = -20000, Top = -20000, Width = 520, WindowStartupLocation = System.Windows.WindowStartupLocation.Manual, ShowActivated = false };
+        var dispatcher = window.Dispatcher;
+        Exception? unhandled = null;
+        void Capture(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs args)
+        {
+            unhandled ??= args.Exception;
+            args.Handled = true;
+        }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var closed = false;
+        dispatcher.UnhandledException += Capture;
+        try
+        {
+            window.Show();
+            // With no model list yet the page asks for one on its own; the fake Codex start holds it open.
+            await requested.Task.WaitAsync(timeout.Token);
+            window.Close();
+            if (disposeWebView) window.WebViewForVerify?.Dispose();
+            closed = true;
+            var droppedBeforeReply = window.DroppedMessagesForVerify;
+            release.TrySetResult();
+            // The model list must really arrive. Then wait until its reply has gone through the closed
+            // window's send function: dropped there, or thrown from it when nothing guards it.
+            await published.Task.WaitAsync(timeout.Token);
+            while (window.DroppedMessagesForVerify == droppedBeforeReply && unhandled is null) await Task.Delay(10, timeout.Token);
+            await dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
+        finally
+        {
+            release.TrySetResult();
+            if (!closed) window.Close();
+            dispatcher.UnhandledException -= Capture;
+            window.WebViewForVerify?.Dispose();
+        }
+        if (unhandled is not null)
+        {
+            var frame = unhandled.StackTrace?.Split('\n').Select(line => line.Trim()).FirstOrDefault(line => line.Contains("HoverPocket.Shell.", StringComparison.Ordinal));
+            _failures.Add($"settings reply after window {name} reached the dispatcher: {unhandled.GetType().Name}: {unhandled.Message} ({frame})");
+            return;
+        }
+        VerifyConsole.WriteLine($"PASS settings reply after window {name}: a late model list reply is dropped without an unhandled exception");
+    }
+
+    /// <summary>A window closed while its WebView2 is still starting must not attach its page afterwards.</summary>
+    private async Task VerifyCloseDuringStartAsync()
+    {
+        var providers = ProviderRegistry.CreateDefault();
+        var store = UserSettingsStore.CreateTemporary("SettingsCloseDuringStartVerify");
+        using var controller = new PanelBridgeController(providers, store, store.Load(providers.ProviderIds), externalIntegrationsEnabled: false);
+        var window = new SettingsWindow(controller, false, Path.Combine(store.RootDirectory, "WebView"), false)
+        { Left = -20000, Top = -20000, Width = 520, WindowStartupLocation = System.Windows.WindowStartupLocation.Manual, ShowActivated = false };
+        var dispatcher = window.Dispatcher;
+        Exception? unhandled = null;
+        void Capture(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs args)
+        {
+            unhandled ??= args.Exception;
+            args.Handled = true;
+        }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var closed = false;
+        var closedWhileStarting = false;
+        var start = "not started";
+        var closedOnLoad = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // The window's own Loaded handler runs first and is then awaiting WebView2, which cannot
+        // finish before this handler returns.
+        window.Loaded += (_, _) =>
+        {
+            try
+            {
+                closedWhileStarting = window.WebViewForVerify is { CoreWebView2: null };
+                window.Close();
+                closed = true;
+            }
+            finally
+            {
+                closedOnLoad.TrySetResult();
+            }
+        };
+        dispatcher.UnhandledException += Capture;
+        try
+        {
+            window.Show();
+            await closedOnLoad.Task.WaitAsync(timeout.Token);
+            if (window.InitializationForVerify is { } initialization)
+            {
+                try
+                {
+                    await initialization.WaitAsync(timeout.Token);
+                    start = "completed";
+                }
+                catch (Exception exception) when (!timeout.IsCancellationRequested)
+                {
+                    start = exception.GetType().Name;
+                }
+            }
+            await dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
+        finally
+        {
+            if (!closed) window.Close();
+            dispatcher.UnhandledException -= Capture;
+            window.WebViewForVerify?.Dispose();
+        }
+        var attached = controller.SettingsSurfacesForVerify;
+        VerifyConsole.WriteLine($"INFO settings close while starting: closedWhileStarting={closedWhileStarting}, start={start}, attachedAfterClose={attached}, unhandled={unhandled?.GetType().Name ?? "none"}");
+        if (!closedWhileStarting) _failures.Add("settings window could not be closed while its WebView2 was starting");
+        else if (start != "completed") _failures.Add($"settings window start did not finish cleanly after it closed: {start}");
+        else if (attached != 0) _failures.Add("settings page was attached after its window closed while starting");
+        else if (unhandled is not null) _failures.Add($"closing the settings window while starting reached the dispatcher: {unhandled.GetType().Name}: {unhandled.Message}");
+        else VerifyConsole.WriteLine("PASS settings window closed while starting: nothing is attached afterwards");
     }
 
     private async Task VerifyAsync()
