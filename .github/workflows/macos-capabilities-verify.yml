@@ -131,6 +131,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request replaces the run in progress.
+# Pushes to main and manual runs get their own group, so every one of them finishes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
     runs-on: macos-15
