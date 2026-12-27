@@ -2,22 +2,27 @@
 
 実施: Claude（Opus 5.6）。ユーザーの依頼で、過去の作業の記録、CIの実行結果、常駐中のアプリを調べ、CPU・メモリ・実行時間の無駄を減らすPRを10件作った。どれも未取り込み、未配信。
 
-## PRの一覧（効果の大きい順）
+## PRの一覧（効果の大きい順。同じ効果なら、リスクの低い方を上にした）
 
-| PR | 内容 | 効果 | リスク |
-|---|---|---|---|
-| [#69](https://github.com/shotaro311/hover-pocket/pull/69) | Windows: 画面収録のフレーム用メモリを使い回す | 高 | 中 |
-| [#66](https://github.com/shotaro311/hover-pocket/pull/66) | CI: ペアリング補助のビルド結果を使い回す | 高 | 低 |
-| [#68](https://github.com/shotaro311/hover-pocket/pull/68) | Windows: 同期の待機中に、確かめ終えた変更記録を読み直さない | 高（同期を使う場合） | 中 |
-| [#64](https://github.com/shotaro311/hover-pocket/pull/64) | CI: 配布タグのpushで関係のない検証を動かさない | 中 | 低 |
-| [#65](https://github.com/shotaro311/hover-pocket/pull/65) | CI: PRに新しいpushが来たら古い検証を取り消す | 中 | 低 |
-| [#67](https://github.com/shotaro311/hover-pocket/pull/67) | Windows: 同期がオフの間、3秒ごとに素材のDBを開かない | 中 | 低 |
-| [#72](https://github.com/shotaro311/hover-pocket/pull/72) | 進捗の入口ファイルから古い項目を月別へ移す | 中 | 低 |
-| [#70](https://github.com/shotaro311/hover-pocket/pull/70) | CI: 二重の確認と、文書だけの変更での実行をなくす | 低 | 低 |
-| [#73](https://github.com/shotaro311/hover-pocket/pull/73) | macOS: 同期がオフの間、3秒ごとに素材のDBを開かない | 低（未計測） | 低 |
-| [#71](https://github.com/shotaro311/hover-pocket/pull/71) | macOS: 素材ドロップの重ね表示を、変化がないときに更新しない | 低（未計測） | 低 |
+| 順位 | PR | 内容 | 効果 | リスク |
+|---|---|---|---|---|
+| 1 | [#66](https://github.com/shotaro311/hover-pocket/pull/66) | CI: ペアリング補助のビルド結果を使い回す | 高 | 低 |
+| 2 | [#69](https://github.com/shotaro311/hover-pocket/pull/69) | Windows: 画面収録のフレーム用メモリを使い回す | 高 | 中 |
+| 3 | [#68](https://github.com/shotaro311/hover-pocket/pull/68) | Windows: 同期の待機中に、確かめ終えた変更記録を読み直さない | 高（同期を使う場合） | 中 |
+| 4 | [#64](https://github.com/shotaro311/hover-pocket/pull/64) | CI: 配布タグのpushで関係のない検証を動かさない | 中 | 低 |
+| 5 | [#65](https://github.com/shotaro311/hover-pocket/pull/65) | CI: PRに新しいpushが来たら古い検証を取り消す | 中 | 低 |
+| 6 | [#72](https://github.com/shotaro311/hover-pocket/pull/72) | 進捗の入口ファイルから古い項目を月別へ移す | 中 | 低 |
+| 7 | [#67](https://github.com/shotaro311/hover-pocket/pull/67) | Windows: 同期がオフの間、3秒ごとに素材のDBを開かない | 中 | 低 |
+| 8 | [#70](https://github.com/shotaro311/hover-pocket/pull/70) | CI: 二重の確認と、文書だけの変更での実行をなくす | 低 | 低 |
+| 9 | [#73](https://github.com/shotaro311/hover-pocket/pull/73) | macOS: 同期がオフの間、3秒ごとに素材のDBを開かない | 低（未計測） | 低 |
+| 10 | [#71](https://github.com/shotaro311/hover-pocket/pull/71) | macOS: 素材ドロップの重ね表示を、変化がないときに更新しない | 低（未計測） | 低 |
 
 計測の値と確認の内容は、各PRの説明文に書いた。
+
+## 確かめたこと
+
+- 10件とPR #60 を全部取り込んだ手元の写しで、競合なし、Releaseビルドの警告0、`Assets.Sync` 124件、`Assets.Core` 131件、`test_verify_release_readback.py` 23件、`--verify` の capture-destination・settings・ui-model が合格した。
+- Gemini 4 Neon（xhigh、読み取りだけ、2回）のレビューを受けた。#66・#69・#71・#73を指摘に沿って直し、2回目に止めるべきとされたのは#73だけだった。#73は、指摘された順序を小さなコードで再現し、直したあとは起きないことを確かめたが、レビューには見せ直していない。
 
 ## 確かめて、PRにしなかったもの
 
