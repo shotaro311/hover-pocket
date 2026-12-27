@@ -22,7 +22,7 @@
 ## 公開前の確認
 
 - Claudeの別の担当2人が、読み取りだけで、リリースノートとコードの照合と、0.2.28から更新したときの影響を調べた。止めるべき問題はなし。リリースノートの指摘（NVIDIA GPUがないPCでの表示、合計に含まないもの、アプリがないときの行き先、OpenAIの期限が出る条件、公式の方法ではないこと、使わないときの外し方）は、公開の前に直した。
-- 次の版で直す候補（どれもまれな状態か、軽いもの）:
+- 次の版で直すもの（どれもまれな状態か、軽いもの）。ユーザーの判断で今は直さず、使って気づいた点と一緒に次の版でまとめて直す:
   - OpenAI APIは、使わない人にも最初から表示され、「未サインイン」に数えられる。残高の欄をすべて隠していた人にも出る。
   - OpenAIの読み取りがGemini・Colab・Museの前に入るので、platform.openai.com につながらない環境では、この3つの更新が最大25秒遅れる。
   - Geminiにサインインしていない人は、更新のための遷移が失敗すると「未サインイン」ではなく「接続できませんでした」になる。
@@ -33,6 +33,7 @@
 
 - 下書きのリリースで、8ファイルの大きさと、GitHubが計算したSHA-256が手元と一致することを確かめ、CIの合格のあと `--latest=false` で公開した（2026-12-27 17:53 JST）。タグ `win-v0.2.29` は `1ef9436` を指す。
 - `script/verify_release_readback.py --windows-tag win-v0.2.29 --windows-signing-gate beta --json` は99項目合格。`--windows-tag auto` は `win-v0.2.29` を選ぶ。GitHubのLatestは `v0.2.22-798` のまま。macOSの `appcast.xml` は公開前後で同じ。
+- 公開後のCI: [リンク更新後のVerify Windows](https://github.com/shotaro311/hover-pocket/actions/runs/52084196947) と公開物の読み直しは合格。[Verify Release Install and Rollback Transitions](https://github.com/shotaro311/hover-pocket/actions/runs/52084168951) はスクリプトの構文の検査だけが動いて合格し、実際のインストール・更新・切り戻しの検査はスキップされた。[Verify Pocket Contracts](https://github.com/shotaro311/hover-pocket/actions/runs/52084168929) はWindowsとUbuntuが合格、macOSはこの記録の時点で実行機の順番待ち。
 
 | 配布ファイル | SHA-256 |
 | --- | --- |
