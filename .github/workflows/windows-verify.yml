@@ -146,6 +146,25 @@ jobs:
         timeout-minutes: 2
         run: .\windows\script\verify_codex_generation_confinement.ps1 -CodexBin $env:HOVERPOCKET_CODEX_BIN -SandboxImplementation unelevated -ExpectUnelevatedReadOnlyRejection
 
+      # Building the pairing helper from scratch (fat LTO) is one of the slowest parts of this job.
+      # The key covers every input of that build, so an exact hit means the sources did not change. Checkout gives them
+      # new timestamps, which would make cargo rebuild the crate, so they are back-dated in that case.
+      # This job only verifies; nothing built here is released.
+      - name: Restore pairing helper build
+        id: pairing-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            artifacts/pairing-helper-target
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: pairing-helper-${{ runner.os }}-${{ runner.arch }}-rust-1.92.0-${{ hashFiles('shared/pairing-helper/Cargo.toml', 'shared/pairing-helper/Cargo.lock', 'shared/pairing-helper/src/**') }}
+
+      - name: Mark unchanged pairing helper sources as built
+        if: steps.pairing-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: Get-ChildItem shared/pairing-helper/src -Recurse -File | ForEach-Object { $_.LastWriteTimeUtc = [datetime]'2020-01-01' }
+
       - name: Build Release
         run: dotnet build .\windows\HoverPocket.Windows.sln --configuration Release --nologo -p:NuGetAudit=false
 
