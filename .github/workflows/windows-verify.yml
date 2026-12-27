@@ -155,8 +155,6 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
           key: pairing-helper-${{ runner.os }}-${{ runner.arch }}-rust-1.92.0-${{ hashFiles('shared/pairing-helper/Cargo.toml', 'shared/pairing-helper/Cargo.lock', 'shared/pairing-helper/src/**') }}
-          restore-keys: |
-            pairing-helper-${{ runner.os }}-${{ runner.arch }}-rust-1.92.0-
 
       - name: Mark unchanged pairing helper sources as built
         if: steps.pairing-cache.outputs.cache-hit == 'true'
