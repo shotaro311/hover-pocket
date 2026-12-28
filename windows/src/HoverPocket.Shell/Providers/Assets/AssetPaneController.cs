@@ -54,7 +54,8 @@ internal sealed class AssetPaneController : IDisposable
     private const string InternalDragFormat = "HoverPocket.AssetDrag";
     private sealed record PreparedDrag(string Key, string[] Paths, long[] Sizes, DateTime[] Modified);
     public AssetPaneController(AssetStore store, Window owner, BridgeDispatcher bridge, CoreWebView2 web,
-        Action<AssetPreviewLayout> layout, Func<string> provider, AssetPlaybackOwner playback, Action? openOrganizer = null, Func<string, string?, Task>? capture = null, FrameworkElement? webSurface = null)
+        Action<AssetPreviewLayout> layout, Func<string> provider, AssetPlaybackOwner playback, Action? openOrganizer = null, Func<string, string?, Task>? capture = null, FrameworkElement? webSurface = null,
+        Capture.CaptureGallery? gallery = null)
     {
         _webSurface = webSurface;
         _store = store; _media = AssetMedia.For(store); _owner = owner; _bridge = bridge; _web = web; _layout = layout; _provider = provider; _playback = playback;
@@ -127,8 +128,13 @@ internal sealed class AssetPaneController : IDisposable
             foreach (var directory in Directory.EnumerateDirectories(Path.Combine(_store.Root, "outbox"))) if (await AssetRecycle.MoveAsync(directory)) removed++;
             return new { removed };
         });
-        _mediaServer = new AssetMediaServer(store, web,
-            () => _selected is not null && _provider() == "assets" ? new(_selected, _lease, _compatiblePath) : null);
+        _mediaServer = new AssetMediaServer(web, () => _provider() switch
+        {
+            "assets" when _selected is not null => AssetMediaServer.ForAsset(store, _selected, _lease, _compatiblePath),
+            "capture" => gallery?.Selection,
+            _ => null
+        });
+        gallery?.Attach(bridge, _mediaServer.CloseStreams);
         web.ContainsFullScreenElementChanged += OnBrowserFullscreenChanged;
     }
 

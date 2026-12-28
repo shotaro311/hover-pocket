@@ -110,9 +110,10 @@ export function renderCaptureProvider({ container, state, request }) {
   lastRevealBtn.hidden = true;
   lastRevealBtn.addEventListener("click", () => { void runAction(() => request("capture.revealLastSaved")); });
   lastActions.append(lastOpenBtn, lastRevealBtn);
-  lastHead.append(lastKicker, lastActions);
+
   const lastName = el("div", "hp-capture-last-name");
-  lastCard.append(lastHead, lastName);
+  lastHead.append(lastKicker, lastName, lastActions);
+  lastCard.append(lastHead);
 
   // Pending banner
   const pendingBar = el("div", "hp-capture-pending");
@@ -128,7 +129,8 @@ export function renderCaptureProvider({ container, state, request }) {
   });
   pendingBar.append(pendingText, pendingRetryBtn);
 
-  body.append(recBar, actionsWrap, destCard, lastCard, pendingBar);
+  const gallery = createGallery(request, tx, english);
+  body.append(recBar, actionsWrap, pendingBar, lastCard, gallery.root, destCard);
 
   // Footer status
   const footer = el("footer", "hp-capture-footer");
@@ -247,6 +249,9 @@ export function renderCaptureProvider({ container, state, request }) {
       pendingRetryBtn.disabled = busy || recording || stopping;
     }
 
+    if (panelOpen && !document.hidden && !disableActions) gallery.show(next);
+    else gallery.hide();
+
     statusEl.textContent = available
       ? String(next?.status ?? "")
       : tx("撮影を利用できません。", "Capture is unavailable.");
@@ -301,11 +306,12 @@ export function renderCaptureProvider({ container, state, request }) {
   });
 
   async function loadState() {
+    const previous = captureState;
     try {
       const next = await request("capture.getState");
-      if (!disposed && next) applyState(next);
+      if (!disposed && captureState === previous && next) applyState(next);
     } catch {
-      if (disposed) return;
+      if (disposed || captureState !== previous) return;
       applyState({ available: false });
     }
   }
@@ -314,7 +320,9 @@ export function renderCaptureProvider({ container, state, request }) {
     if (disposed) return;
     if (document.hidden) {
       clearTick();
+      gallery.hide();
     } else if (panelOpen) {
+      void loadState();
       syncTick();
     }
   }
@@ -325,6 +333,7 @@ export function renderCaptureProvider({ container, state, request }) {
 
   const offPanelClosed = on("panel.closed", () => {
     panelOpen = false;
+    gallery.hide();
     clearTick();
   });
 
@@ -340,10 +349,183 @@ export function renderCaptureProvider({ container, state, request }) {
     dispose() {
       disposed = true;
       panelOpen = false;
+      gallery.hide();
       clearTick();
       offChanged();
       offPanelClosed();
       document.removeEventListener("visibilitychange", onVisibilityChange);
+    },
+  };
+}
+
+function createGallery(request, tx, english) {
+  const root = el("section", "hp-capture-gallery");
+  root.hidden = true;
+  const head = el("div", "hp-capture-card-head");
+  const title = el("strong", "", tx("最近の撮影", "Recent captures"));
+  const filters = el("div", "hp-capture-filters");
+  const grid = el("div", "hp-capture-grid");
+  const preview = el("div", "hp-capture-preview");
+  const message = el("span", "hp-capture-message");
+  message.setAttribute("role", "status");
+  const back = el("button", "hp-capture-link-btn", tx("一覧に戻る", "Back to list"));
+  back.type = "button";
+  head.append(title, filters, back);
+  root.append(head, message, preview, grid);
+
+  let kind = "recording";
+  let source = "";
+  let lastSavedAt = "";
+  let revision = 0;
+  let selected = null;
+  const dateFormat = new Intl.DateTimeFormat(english ? "en-US" : "ja-JP", {
+    month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  });
+  for (const [key, label] of [["recording", tx("動画", "Videos")], ["screenshot", tx("画像", "Images")]]) {
+    const button = el("button", "", label);
+    button.type = "button";
+    button.dataset.kind = key;
+    button.addEventListener("click", () => {
+      if (kind === key) return;
+      kind = key;
+      void load();
+    });
+    filters.append(button);
+  }
+
+  function loadThumbnail(target) {
+    void request("capture.thumbnail", { id: target.dataset.id }).then((url) => {
+      if (!url || !grid.contains(target)) return;
+      const image = el("img");
+      image.alt = "";
+      image.onerror = () => image.remove();
+      image.src = url;
+      target.prepend(image);
+    }).catch(() => {}); // The play button still works if Windows cannot extract a poster.
+  }
+
+  // Load the first row immediately, then only the thumbnails near the viewport.
+  const observer = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting || !grid.contains(target)) continue;
+      observer.unobserve(target);
+      loadThumbnail(target);
+    }
+  }, { rootMargin: "100px" });
+
+  function resetPreview() {
+    const video = preview.querySelector("video");
+    if (video) {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    }
+    preview.replaceChildren();
+    selected = null;
+    title.textContent = tx("最近の撮影", "Recent captures");
+    message.textContent = "";
+    back.hidden = true;
+    filters.hidden = grid.hidden = false;
+  }
+
+  back.addEventListener("click", () => {
+    const card = selected;
+    resetPreview();
+    void request("capture.endPreview").catch(() => {});
+    card?.focus();
+  });
+
+  async function open(item, card) {
+    selected = card;
+    filters.hidden = grid.hidden = true;
+    back.hidden = false;
+    title.textContent = item.name;
+    message.textContent = tx("読み込み中…", "Loading…");
+    const failed = () => {
+      if (selected === card) message.textContent = tx("ファイルを表示できません。保存先を確認してください。", "Cannot preview this file. Check the destination.");
+    };
+    try {
+      const url = await request("capture.preview", { id: item.id });
+      if (selected !== card) return;
+      const isVideo = kind === "recording";
+      const media = el(isVideo ? "video" : "img");
+      media.setAttribute("aria-label", item.name);
+      media.onerror = failed;
+      if (isVideo) {
+        media.controls = true;
+        media.playsInline = true;
+        media.disablePictureInPicture = true;
+        media.setAttribute("controlslist", "nodownload nofullscreen noremoteplayback");
+        media.poster = card.querySelector("img")?.src || "";
+      } else {
+        media.alt = item.name;
+      }
+      message.textContent = "";
+      preview.append(media);
+      media.src = url;
+      root.scrollIntoView({ block: "start" });
+      if (isVideo) await media.play().catch((error) => {
+        if (error.name !== "NotAllowedError" && error.name !== "AbortError") failed();
+      });
+    } catch { failed(); }
+  }
+
+  async function load() {
+    const current = ++revision;
+    observer.disconnect();
+    grid.replaceChildren();
+    resetPreview();
+    for (const button of filters.children) button.setAttribute("aria-pressed", String(button.dataset.kind === kind));
+    message.textContent = tx("読み込み中…", "Loading…");
+    try {
+      const items = await request("capture.recent", { kind });
+      if (current !== revision) return;
+      if (!items) throw new Error("Capture list expired");
+      message.textContent = items.length ? "" : kind === "recording"
+        ? tx("録画を保存すると、ここで再生できます。", "Saved recordings will appear here.")
+        : tx("スクリーンショットを保存すると、ここに表示されます。", "Saved screenshots will appear here.");
+      for (const item of items) {
+        const card = el("button", "hp-capture-tile");
+        card.type = "button";
+        card.title = item.name;
+        card.setAttribute("aria-label", (kind === "recording" ? tx("再生 ", "Play ") : tx("拡大 ", "View ")) + item.name);
+        const frame = el("span", "hp-capture-thumb");
+        frame.dataset.id = item.id;
+        if (kind === "recording") frame.append(el("span", "hp-capture-play", "▶"));
+        else frame.innerHTML = ACTION_ICONS.screenshot;
+        card.append(frame, el("span", "hp-capture-date", dateFormat.format(new Date(item.savedAt))));
+        card.addEventListener("click", () => { void open(item, card); });
+        grid.append(card);
+        if (grid.childElementCount <= 3) loadThumbnail(frame);
+        else observer.observe(frame);
+      }
+    } catch {
+      if (current === revision) message.textContent = tx("保存先を読み込めません。", "Cannot read the destination.");
+    }
+  }
+
+  return {
+    root,
+    show(state) {
+      const key = JSON.stringify([state.destination, state.lastSaved?.savedAt, state.pendingCount]);
+      if (source === key) return;
+      source = key;
+      if (state.lastSaved && state.lastSaved.savedAt !== lastSavedAt && state.lastSaved.destination === state.destination.mode) {
+        kind = state.lastSaved.kind;
+        lastSavedAt = state.lastSaved.savedAt;
+      }
+      root.hidden = false;
+      void load();
+    },
+    hide() {
+      if (root.hidden) return;
+      root.hidden = true;
+      ++revision;
+      source = "";
+      observer.disconnect();
+      resetPreview();
+      grid.replaceChildren();
+      void request("capture.closeRecent").catch(() => {});
     },
   };
 }

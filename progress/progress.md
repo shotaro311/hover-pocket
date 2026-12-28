@@ -1,9 +1,13 @@
 ---
 project_slug: hover-menu-preview
 updated: 2026-12-28
-updated_by: claude
+updated_by: codex
 status: production-macos-0.2.22; production-windows-0.2.30
 ---
+
+## 2026-12-28 Windows「Capture」で録画を確認（未配信）
+
+撮影ボタンの下に動画と画像のカード一覧を追加した。素材ライブラリ・指定フォルダーとも、非表示のWebView2でサムネイル、動画再生とシーク、画像の拡大、閉じた後の停止を確認した。作業ブランチは `codex/recording-cards`。[検証と対象ファイル](2026-12/2026-12-28_hover-pocket-capture-gallery.md)
 
 ## 2026-12-28 Windows 0.2.30 配信
 

@@ -3,7 +3,7 @@ using Microsoft.Web.WebView2.Core;
 
 namespace HoverPocket.Shell.Providers.Assets;
 
-internal sealed record AssetMediaLease(Asset Asset, string? Token, string? CompatiblePath = null);
+internal sealed record AssetMediaLease(string Route, string Mime, Func<string> ResolvePath);
 
 // The pane supplies the current lease; this attachment owns HTTP responses and their streams.
 internal sealed class AssetMediaServer : IDisposable
@@ -13,14 +13,20 @@ internal sealed class AssetMediaServer : IDisposable
         "m4a" => "audio/mp4", "aac" => "audio/aac", "mp3" => "audio/mpeg",
         "wav" => "audio/wav", "ogg" or "oga" or "opus" => "audio/ogg", "flac" => "audio/flac", "aif" or "aiff" => "audio/aiff", "wma" => "audio/x-ms-wma", "caf" => "audio/x-caf", "m4b" => "audio/mp4", _ => null
     } : null;
-    private readonly AssetStore _store;
+    internal static AssetMediaLease? ForAsset(AssetStore store, Asset asset, string? token, string? compatiblePath)
+    {
+        if (token is null || (AssetPreviewFormats.Kind(asset.Extension) != "video" && AudioMime(asset) is null)) return null;
+        var mime = compatiblePath is not null ? (AudioMime(asset) is not null ? "audio/mp4" : "video/mp4") :
+            AudioMime(asset) ?? (asset.Extension switch { "webm" => "video/webm", "mov" => "video/quicktime", "mkv" => "video/x-matroska", "avi" => "video/x-msvideo", "wmv" => "video/x-ms-wmv", "ogv" => "video/ogg", "mpg" or "mpeg" => "video/mpeg", "ts" or "mts" or "m2ts" => "video/mp2t", "3gp" => "video/3gpp", _ => "video/mp4" });
+        return new($"/{token}/{asset.Id}", mime, () => compatiblePath ?? store.ReadOriginalPath(asset));
+    }
+
     private readonly CoreWebView2 _web;
     private readonly Func<AssetMediaLease?> _selection;
     private readonly HashSet<BoundedReadStream> _resourceStreams = [];
 
-    public AssetMediaServer(AssetStore store, CoreWebView2 web, Func<AssetMediaLease?> selection)
+    public AssetMediaServer(CoreWebView2 web, Func<AssetMediaLease?> selection)
     {
-        _store = store;
         _web = web;
         _selection = selection;
         web.AddWebResourceRequestedFilter("https://asset-media.hoverpocket.local/*", CoreWebView2WebResourceContext.All);
@@ -32,31 +38,30 @@ internal sealed class AssetMediaServer : IDisposable
         using var deferral = args.GetDeferral();
         try
         {
-            var selection = _selection(); var asset = selection?.Asset; var uri = new Uri(args.Request.Uri);
-            if (asset is null || (AssetPreviewFormats.Kind(asset.Extension) != "video" && AudioMime(asset) is null) || uri.AbsolutePath != $"/{selection?.Token}/{asset.Id}")
+            var selection = _selection();
+            if (selection is null || new Uri(args.Request.Uri).AbsolutePath != selection.Route)
             { args.Response = _web.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "Access-Control-Allow-Origin: https://app.hoverpocket.local\r\n"); return; }
-            var file = new FileStream(selection?.CompatiblePath ?? _store.ReadOriginalPath(asset), FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true);
-            var start = 0L; var end = file.Length - 1; var ranged = false;
+            var file = new FileStream(selection.ResolvePath(), FileMode.Open, FileAccess.Read, FileShare.Read, 65536, true);
+            var length = file.Length;
+            var start = 0L; var end = length - 1; var ranged = false;
             if (args.Request.Headers.Contains("Range"))
             {
                 var range = args.Request.Headers.GetHeader("Range");
                 var parts = range.StartsWith("bytes=", StringComparison.Ordinal) ? range[6..].Split('-') : [];
-                if (parts.Length != 2 || !long.TryParse(parts[0], out start) || start < 0 || start >= file.Length
+                if (parts.Length != 2 || !long.TryParse(parts[0], out start) || start < 0 || start >= length
                     || (parts[1].Length > 0 && (!long.TryParse(parts[1], out end) || end < start)))
-                { file.Dispose(); args.Response = _web.Environment.CreateWebResourceResponse(null, 416, "Range Not Satisfiable", $"Content-Range: bytes */{asset.SizeBytes}\r\n"); return; }
-                end = Math.Min(end, file.Length - 1); ranged = true;
+                { file.Dispose(); args.Response = _web.Environment.CreateWebResourceResponse(null, 416, "Range Not Satisfiable", $"Content-Range: bytes */{length}\r\n"); return; }
+                end = Math.Min(end, length - 1); ranged = true;
             }
             file.Position = start;
-            var mime = selection?.CompatiblePath is not null ? (AudioMime(asset) is not null ? "audio/mp4" : "video/mp4") :
-                AudioMime(asset) ?? (asset.Extension switch { "webm" => "video/webm", "mov" => "video/quicktime", "mkv" => "video/x-matroska", "avi" => "video/x-msvideo", "wmv" => "video/x-ms-wmv", "ogv" => "video/ogg", "mpg" or "mpeg" => "video/mpeg", "ts" or "mts" or "m2ts" => "video/mp2t", "3gp" => "video/3gpp", _ => "video/mp4" });
-            var headers = $"Access-Control-Allow-Origin: https://app.hoverpocket.local\r\nContent-Type: {mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {end - start + 1}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n";
-            if (ranged) headers += $"Content-Range: bytes {start}-{end}/{file.Length}\r\n";
+            var headers = $"Access-Control-Allow-Origin: https://app.hoverpocket.local\r\nContent-Type: {selection.Mime}\r\nAccept-Ranges: bytes\r\nContent-Length: {end - start + 1}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n";
+            if (ranged) headers += $"Content-Range: bytes {start}-{end}/{length}\r\n";
             var stream = new BoundedReadStream(file, end - start + 1, value => { lock (_resourceStreams) _resourceStreams.Remove(value); });
             lock (_resourceStreams) _resourceStreams.Add(stream);
             args.Response = _web.Environment.CreateWebResourceResponse(stream, ranged ? 206 : 200, ranged ? "Partial Content" : "OK", headers);
             await Task.CompletedTask;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { args.Response = _web.Environment.CreateWebResourceResponse(null, 404, "Not Found", "Access-Control-Allow-Origin: https://app.hoverpocket.local\r\n"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { args.Response = _web.Environment.CreateWebResourceResponse(null, 404, "Not Found", "Access-Control-Allow-Origin: https://app.hoverpocket.local\r\n"); }
     }
     public void CloseStreams()
     {

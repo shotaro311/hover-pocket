@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using HoverPocket.Assets;
+using HoverPocket.Shell.Bridge;
 using HoverPocket.Shell.Configuration;
 using HoverPocket.Shell.Providers;
 using HoverPocket.Shell.Providers.Assets;
@@ -30,6 +31,8 @@ internal sealed class CaptureDestinationVerifier
             await VerifyMissingFolderPendingAndRetryAsync(root);
             await VerifyUnwritableFolderPendingAndRetryAsync(root);
             await VerifyControllerScreenshotPendingAndRetryAsync(root);
+            if (Environment.GetEnvironmentVariable("HOVERPOCKET_CAPTURE_VIDEO_FIXTURE") is { Length: > 0 } fixture)
+                await CaptureGalleryVerifier.RunAsync(root, fixture);
         }
         catch (Exception ex)
         {
@@ -51,7 +54,7 @@ internal sealed class CaptureDestinationVerifier
 
         if (_failures.Count == 0)
         {
-            VerifyConsole.WriteLine("PASS capture-destination: registry, recording frame reuse, legacy JSON, window merge, defaults, folder move, duplicates, partial pending cleanup, missing-folder retry, screenshot pending retry, unwritable-folder retry");
+            VerifyConsole.WriteLine("PASS capture-destination: registry, recording frame reuse, legacy JSON, window merge, defaults, folder move, duplicates, partial pending cleanup, missing-folder retry, screenshot pending retry, unwritable-folder retry, recent cards and preview access");
             return 0;
         }
 
@@ -261,7 +264,29 @@ internal sealed class CaptureDestinationVerifier
         if (movedFiles.Length != 1 || controller.PendingCount != 0)
         {
             _failures.Add($"controller screenshot retry: moved={movedFiles.Length}, pending={controller.PendingCount}, status={controller.Status}");
+            return;
         }
+
+        var gallery = new CaptureGallery(store, () => controller.Preferences);
+        var bridge = new BridgeDispatcher();
+        gallery.Attach(bridge, () => { });
+        async Task<JsonElement> Call(string method, object parameters)
+        {
+            var raw = JsonSerializer.Serialize(new { id = "probe", method, @params = parameters });
+            return JsonSerializer.Deserialize<JsonElement>((await bridge.ProcessRawMessageAsync(raw))!);
+        }
+        File.WriteAllText(Path.Combine(missingShotDir, "スクリーンショット unrelated.png"), "ignore");
+        var cards = (await Call("capture.recent", new { kind = "screenshot" })).GetProperty("result");
+        if (cards.GetArrayLength() != 1 || cards.GetRawText().Contains("controller-missing-shots"))
+            throw new InvalidOperationException("Unexpected files or full paths in recent captures");
+        var id = cards[0].GetProperty("id").GetString();
+        if ((await Call("capture.preview", new { id = movedFiles[0] })).GetProperty("error").ValueKind != JsonValueKind.Object)
+            _failures.Add("gallery: arbitrary path accepted");
+        await Call("capture.preview", new { id });
+        if (gallery.Selection?.ResolvePath() != movedFiles[0]) _failures.Add("gallery: retried capture cannot be opened");
+        await Call("capture.closeRecent", new { });
+        if (gallery.Selection is not null || (await Call("capture.preview", new { id })).GetProperty("error").ValueKind != JsonValueKind.Object)
+            _failures.Add("gallery: old ID still active after close");
     }
 
     private async Task VerifyPartialPendingCleanupAsync(string root)

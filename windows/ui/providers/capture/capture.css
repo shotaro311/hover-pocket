@@ -9,6 +9,7 @@
 }
 
 .hp-capture-body {
+  container-type: size;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
@@ -17,11 +18,8 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  scrollbar-width: none;
-}
-
-.hp-capture-body::-webkit-scrollbar {
-  display: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hp-line-strong) transparent;
 }
 
 .hp-capture-recording[hidden],
@@ -99,19 +97,21 @@
 }
 
 .hp-capture-actions {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.35fr;
   gap: 6px;
   min-width: 0;
 }
 
 .hp-capture-action-btn {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  align-content: center;
+  gap: 3px 6px;
   width: 100%;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 8px;
   border: 1px solid var(--hp-line);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.032);
@@ -149,14 +149,18 @@
 .hp-capture-action-label {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: calc(13px * var(--hp-text-scale));
+  font-size: calc(12px * var(--hp-text-scale));
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 .hp-capture-kbd {
+  grid-column: 2;
+  justify-self: start;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   flex: none;
   padding: 2px 6px;
   border: 1px solid var(--hp-line-strong);
@@ -173,7 +177,7 @@
   flex-direction: column;
   gap: 6px;
   min-width: 0;
-  padding: 9px 12px;
+  padding: 5px 9px;
   border: 1px solid var(--hp-line);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.022);
@@ -260,6 +264,7 @@
 }
 
 .hp-capture-last-name {
+  flex: 1;
   color: var(--hp-text);
   font-size: calc(12px * var(--hp-text-scale));
   min-width: 0;
@@ -308,4 +313,123 @@
   .hp-capture-action-btn {
     transition: none;
   }
+}
+
+.hp-capture-body > * {
+  flex: none;
+}
+
+.hp-capture-gallery [hidden] {
+  display: none;
+}
+
+.hp-capture-gallery strong {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hp-capture-filters {
+  display: flex;
+  background: rgba(255, 255, 255, 0.05);
+  padding: 2px;
+  border-radius: 7px;
+}
+
+.hp-capture-filters button {
+  border: 0;
+  padding: 3px 12px;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--hp-muted);
+  cursor: pointer;
+  font-size: calc(11px * var(--hp-text-scale));
+}
+
+.hp-capture-filters button[aria-pressed="true"] {
+  color: var(--hp-text);
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.hp-capture-message:not(:empty) {
+  display: block;
+  color: var(--hp-muted);
+  padding: 12px 0;
+  text-align: center;
+}
+
+.hp-capture-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.hp-capture-tile {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid var(--hp-line);
+  background: var(--hp-surface-2);
+  color: var(--hp-text);
+  cursor: pointer;
+}
+
+.hp-capture-tile:hover,
+.hp-capture-tile:focus-visible {
+  border-color: var(--hp-accent);
+  outline-offset: -2px;
+}
+
+.hp-capture-thumb {
+  display: grid;
+  position: relative;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #060709;
+}
+
+.hp-capture-thumb svg {
+  width: 22px;
+  stroke: var(--hp-muted);
+}
+
+.hp-capture-thumb img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.hp-capture-play {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding-left: 2px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  color: white;
+}
+
+.hp-capture-date {
+  display: block;
+  padding: 4px 3px;
+  font-size: calc(11px * var(--hp-text-scale));
+  font-variant-numeric: tabular-nums;
+}
+
+.hp-capture-preview :is(video, img) {
+  display: block;
+  width: 100%;
+  height: min(56.25cqw, 100cqh - 38px);
+  margin-top: 6px;
+  border-radius: 8px;
+  background: black;
+  object-fit: contain;
 }

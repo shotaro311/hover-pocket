@@ -957,7 +957,9 @@ internal sealed partial class PanelWindow : NoActivateWindow
             voiceMicrophoneGesture: RegisterVoiceMicrophoneGesture);
         _assetPane = new AssetPaneController(_bridgeController.AssetLibrary, this, dispatcher, webView.CoreWebView2,
             value => { if (AssetLayout == value) return; AssetLayout = value; if (!value.Active) SetAssetBackgrounded(false); AssetLayoutChanged?.Invoke(value); }, () => _bridgeController.SelectedProviderId,
-            _bridgeController.AssetPlayback, () => AssetOrganizerRequested?.Invoke(), (kind, folder) => _bridgeController.AssetCaptureRequested?.Invoke(kind, folder) ?? Task.CompletedTask, webSurface: webView);
+            _bridgeController.AssetPlayback, () => AssetOrganizerRequested?.Invoke(), (kind, folder) => _bridgeController.AssetCaptureRequested?.Invoke(kind, folder) ?? Task.CompletedTask, webSurface: webView,
+            gallery: new Capture.CaptureGallery(_bridgeController.AssetLibrary, () =>
+                _bridgeController.SelectedProviderId == "capture" ? _bridgeController.VoiceCapture?.Preferences : null));
         dispatcher.Register("panel.beginTextInput", (_, _) =>
             Task.FromResult<object?>(BeginKeyboardInteraction()));
         dispatcher.Register("panel.endTextInput", (_, _) =>
