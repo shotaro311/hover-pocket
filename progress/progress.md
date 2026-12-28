@@ -2,12 +2,12 @@
 project_slug: hover-menu-preview
 updated: 2026-12-28
 updated_by: codex
-status: production-macos-0.2.22; production-windows-0.2.30
+status: production-macos-0.2.22; production-windows-0.2.31
 ---
 
-## 2026-12-28 Windows「Capture」で録画を確認（未配信）
+## 2026-12-28 Windows 0.2.31 配信・このPCの更新
 
-撮影ボタンの下に動画と画像のカード一覧を追加した。素材ライブラリ・指定フォルダーとも、非表示のWebView2でサムネイル、動画再生とシーク、画像の拡大、閉じた後の停止を確認した。作業ブランチは `codex/recording-cards`。[検証と対象ファイル](2026-12/2026-12-28_hover-pocket-capture-gallery.md)
+「Capture」に撮影履歴のカードとパネル内再生を追加し、[Windows 0.2.31](https://github.com/shotaro311/hover-pocket/releases/tag/win-v0.2.31)を公開した。配信後の99項目に合格。このPCも0.2.30から更新し、設定44項目と素材157件の維持を確認した。Mac版は変更なし。[検証・配信記録と復旧方法](2026-12/2026-12-28_hover-pocket-capture-gallery.md)
 
 ## 2026-12-28 Windows 0.2.30 配信
 
